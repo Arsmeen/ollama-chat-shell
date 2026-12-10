@@ -10,6 +10,23 @@ const built = require('./config.json');
 const ext   = path.join(process.cwd(), 'config.json');
 const cfg   = fs.existsSync(ext) ? JSON.parse(fs.readFileSync(ext, 'utf8')) : built;
 
+/* ---------- parser rules (parser-rules.json) ---------- */
+// same as config.json: a file next to the app (cwd) takes priority over the built-in one,
+// so the regexes can be changed without rebuilding. A broken external file -> built-in one is used.
+function loadParserRules() {
+  const extFile = path.join(process.cwd(), 'parser-rules.json');
+  if (fs.existsSync(extFile)) {
+    try {
+      return JSON.parse(fs.readFileSync(extFile, 'utf8').replace(/^\uFEFF/, ''));
+    } catch (e) {
+      console.error('[parser-rules] external file is invalid, built-in used:', e.message);
+    }
+  }
+  return require('./parser-rules.json');
+}
+const parserRules = loadParserRules();
+ipcMain.handle('cfg:parser', () => parserRules);
+
 ipcMain.handle('cfg:get', () => {
   try {
     return cfg;
@@ -33,7 +50,7 @@ function buildMenu(){
   submenu:[
     {role:'reload'},
     {role:'forcereload'},
-    {role:'toggledevtools', accelerator:'Ctrl+Shift+I'}  // ← хот-кей вернулся
+    {role:'toggledevtools', accelerator:'Ctrl+Shift+I'}  // ← hotkey is back
     ]
   }, {
     label:'TTS',
@@ -71,7 +88,7 @@ let blinkTimer = null;
 let blinkState = false;
 let ttsBlinkTimer = null;
 let ttsBlinkState = false;
-// Пути к иконкам
+// Icon paths
 const trayIconNormal = path.join(__dirname, 'assets', 'tray.ico');
 const trayIconBlink = path.join(__dirname, 'assets', 'tray_blink.ico');
 const trayIconPlay   = path.join(__dirname, 'assets', 'tray_play.ico');
@@ -86,14 +103,14 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js') }
   });
 
-  // --- ищем index.html там, где он реально лежит ---
+  // --- look for index.html where it actually lives ---
   const htmlPath = fs.existsSync(path.join(__dirname, 'index.html'))
         ? path.join(__dirname, 'index.html')
         : path.join(__dirname, 'renderer', 'index.html');  // fallback
 
   win.loadFile(htmlPath);
 
-  // === Добавить иконку в трей ===
+  // === Add tray icon ===
   tray = new Tray(trayIconNormal);
   tray.setToolTip('SoulChat');
   const ctx = Menu.buildFromTemplate([
@@ -106,7 +123,7 @@ function createWindow() {
   ]);
   tray.setContextMenu(ctx);
 
-  // Скрывать окно в трей при сворачивании (или при закрытии — по желанию)
+  // Hide the window to tray on minimize (or on close — optional)
   win.on('minimize', (event) => {
     event.preventDefault();
     win.hide();
@@ -119,7 +136,7 @@ function createWindow() {
     win.show();
   });
 
-  // (по желанию) скрывать при close вместо выхода:
+  // (optional) hide on close instead of quitting:
   win.on('close', (event) => {
     if (!isQuitting) {
       event.preventDefault();
@@ -131,7 +148,7 @@ function createWindow() {
 
   win.webContents.on('did-finish-load', () => {
     send('app:config', cfg);
-    //console.log('[main] app:config отправлен после did-finish-load');
+    //console.log('[main] app:config sent after did-finish-load');
   });
 
   win.on('show', stopTrayBlink);
@@ -198,14 +215,14 @@ ipcMain.handle('ollama:check', prepare);
 ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
   const useGen = cfg.generate_with_images && images?.length;
   const mesInclIfImg = cfg.image_include_messages ?? 0;
-  const allCtx = history.loadContext(cfg); // история сообщений до 3000 символов
+  const allCtx = history.loadContext(cfg); // message history (capped by history_max_chars)
 
-  // если картинка и включён generate → оставляем только последнюю пару
+  // if there is an image and generate is enabled → keep only the last pair
   const ctx = useGen
     ? (() => {
         let last = [];
         if(mesInclIfImg) {
-          last = history.loadDayEntries(cfg).slice(((0 - mesInclIfImg))); // если нужно последнюю пару
+          last = history.loadDayEntries(cfg).slice(((0 - mesInclIfImg))); // if the last pair is needed
         }
         //console.log("mesInclIfImg: ",mesInclIfImg);
         return last.map(e => `User: ${e.user}\nAssistant: ${e.ai}`).join('\n');
@@ -213,7 +230,7 @@ ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
       })()
     : allCtx;
 
-  // формируем текст user'a
+  // build the user's text
   let msgText = text;
   if (useGen) {
     if (cfg.image_pre_message) {

@@ -10,31 +10,36 @@ const plusB  = document.getElementById('plus');
 const minusB = document.getElementById('minus');
 const attachB= document.getElementById('attach');
 
-/* ---------- конфиг ---------- */
-let fullCfg   = null;      // весь config.json
-let allTTS    = {};        // ссылка на fullCfg.tts
-let ttsCfg    = null;      // активная конфигурация провайдера
+/* ---------- config ---------- */
+let fullCfg   = null;      // the whole config.json
+let allTTS    = {};        // reference to fullCfg.tts
+let ttsCfg    = null;      // active provider configuration
 let curProvider = '';      // '' | 'OpenAI' | 'ElevenLabs'
-let curVolume   = 1;       // 0-1 (единственный источник истины!)
+let curVolume   = 1;       // 0-1 (single source of truth!)
 let currentAudio = null;
 
 (async () => {
   const [cfg, menu] = await Promise.all([
     window.appConfig.get(),      // config.json
-    window.ttsSettings.get()     // {provider, volume} из меню
+    window.ttsSettings.get()     // {provider, volume} from the menu
   ]);
 
   fullCfg = cfg;
   allTTS  = cfg.tts || {};
 
-  /* меню имеет приоритет над config.tts.use */
+  /* the menu takes priority over config.tts.use */
   curProvider = menu.provider || (allTTS.use || '');
   curVolume   = (menu.volume !== undefined
                 ? menu.volume
                 : (allTTS.volume ?? 100)) / 100;
 
-  selectProvider();              // вычисляем ttsCfg
+  selectProvider();              // compute ttsCfg
 })();
+
+/* reply parsing rules (parser-rules.json) */
+const parserRulesReady = window.appConfig.getParserRules()
+  .then(r => window.OutputParser.configure(r))
+  .catch(e => console.error('[parser-rules] load failed:', e));
 
 let streamDiv=null, files=[];  // files = [{name,data}]
 let codeFiles = []; 
@@ -45,13 +50,13 @@ let historyTries = 0;
 
 let ollamaWaitTimer = null;
 
-const TW={base:'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/',folder:'assets/svg',ext:'.svg'};
+const TW={base:'https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.3/',folder:'assets/svg',ext:'.svg'};
 
-// --- громкость TTS и настройки ---------
+// --- TTS volume and settings ---------
 ttsSettings.get().then(({provider,volume})=>{
   curVolume = volume/100;
   curProvider = provider;
-  selectProvider();              // функция ниже
+  selectProvider();              // function defined below
 });
 
 ttsSettings.onVolume(v => {
@@ -78,20 +83,20 @@ function detectLanguage(name){
 
 function selectProvider(){
   if (!curProvider){
-    ttsCfg = null;                   // системный TTS
+    ttsCfg = null;                   // system TTS
     return;
   }
   const source = allTTS[curProvider];
-  if (!source){          // вдруг меню выбрало, а в конфиге нет
+  if (!source){          // in case the menu picked it but the config doesn't have it
     ttsCfg = null;
     return;
   }
   ttsCfg = {...source, provider:curProvider};
-  // громкость может быть в подпункте:
+  // volume may be in a sub-item:
   if (source.volume !== undefined) curVolume = source.volume/100;
 }
 
-// --- закладки --------------------------------------------------------------
+// --- bookmarks --------------------------------------------------------------
 const bookmarks = [];
 const navUp   = document.getElementById('navUp');
 const navDown = document.getElementById('navDown');
@@ -122,7 +127,7 @@ navDown.addEventListener('click', () => {
   if (target) chat.scrollTo({top: target.y-4, behavior:'smooth'});
 });
 
-// --- воспроизведение --------------------------------------------------------
+// --- playback --------------------------------------------------------
 let currentUtter = null;
 
 function currentAssistantElem(){
@@ -157,20 +162,20 @@ function splitByChunks(txt, size){
   if(!size || txt.length <= size) return [txt];
 
   const parts = [];
-  const punct = /[.!?…]/g;             // конец предложения
+  const punct = /[.!?…]/g;             // end of sentence
 
   while (txt.length > size){
     let cut = size;
 
-    /* ищем ближайшую точку, начиная с позиции size */
+    /* find the nearest punctuation mark starting from position size */
     punct.lastIndex = size;
     const p = punct.exec(txt);
     if (p){
-      cut = p.index + 1;               // захватываем сам символ
-      /* захватываем следующее пробельное, если есть */
+      cut = p.index + 1;               // include the character itself
+      /* include the following whitespace, if any */
       while (cut < txt.length && /\s/.test(txt[cut])) cut++;
     } else {
-      /* если точки нет → режем на первом пробеле после size */
+      /* if there is no punctuation → cut at the first space after size */
       const space = txt.indexOf(' ', size);
       cut = space !== -1 ? space + 1 : txt.length;
     }
@@ -188,7 +193,7 @@ async function speakOpenAI(text) {
   let idx = 0;
   let preload = null; // { url, audio }
 
-  // Асинхронная функция загрузки чанка
+  // Async chunk loading function
   async function fetchChunk(i) {
     if(i >= parts.length) return null;
     const res = await fetch('https://api.openai.com/v1/audio/speech', {
@@ -213,22 +218,22 @@ async function speakOpenAI(text) {
     return { url, audio };
   }
 
-  // Основной цикл
+  // Main loop
   async function playNext() {
     if(idx >= parts.length) { resetPlaybackBtn(); return; }
 
-    // Если это первый чанк — подгружаем его
+    // If this is the first chunk — load it
     if(!preload) preload = await fetchChunk(idx);
 
     notifyTray('playing');
     currentAudio = preload.audio;
 
-    // Начинаем грузить следующий чанк заранее
+    // Start loading the next chunk in advance
     const preloadNextPromise = fetchChunk(idx + 1);
 
-    // Ставим обработчики окончания
+    // Set end handlers
     currentAudio.addEventListener('ended', async () => {
-      // Освобождаем blob
+      // Release the blob
       URL.revokeObjectURL(preload.url);
 
       idx++;
@@ -265,7 +270,7 @@ async function speakElevenLabs(text){
         })
       });
 
-      if (!res.ok){                         // ← проверка ответа
+      if (!res.ok){                         // ← response check
         throw new Error(`ElevenLabs HTTP ${res.status}`);
       }
 
@@ -288,8 +293,8 @@ async function speakElevenLabs(text){
   playNext();
 }
 
-// --- выбираем элементы -------------------------------------------------------
-// input - выбирается выше
+// --- select elements -------------------------------------------------------
+// input - selected above
 // const micBtn  = document.getElementById('micBtn');
 
 // --- Speech Recognition ------------------------------------------------------
@@ -299,7 +304,7 @@ let recognizing      = false;
 if ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window){
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   recognition            = new SR();
-  recognition.lang       = 'ru-RU';     // язык можно поменять
+  recognition.lang       = 'ru-RU';     // the language can be changed
   recognition.continuous = true;
   recognition.interimResults = true;
 
@@ -311,7 +316,7 @@ if ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window){
     input.value += (input.value && !input.value.endsWith(' ')?' ':'') + chunk.trim();
   };
 
-  // автоперезапуск, пока кнопка активна
+  // auto-restart while the button is active
   recognition.onend = () => { if (recognizing) recognition.start(); };
   //
   recognition.onerror  = e => console.error('SR error:', e.error);
@@ -319,7 +324,7 @@ if ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window){
   recognition.onspeechend = () => console.log('speech end');
 }
 
-// --- функции управления ------------------------------------------------------
+// --- control functions ------------------------------------------------------
 // function startRec(){
 //   if (!recognition) return;
 //   recognizing = true;
@@ -334,8 +339,8 @@ if ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window){
 // }
 // micBtn.addEventListener('click', () => recognizing ? stopRec() : startRec());
 
-// --- глушим диктовку при ЛЮБОЙ отправке --------------------------------------
-// const _send = send;              // твоя существующая функция
+// --- stop dictation on ANY send --------------------------------------
+// const _send = send;              // your existing function
 // window.send = function(){
 //   if (recognizing) stopRec();
 //   return _send.apply(this, arguments);
@@ -344,7 +349,7 @@ if ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window){
 playback.addEventListener('click', async () => {
   const selected = (window.getSelection()?.toString() || '').trim();
 
-  /* --- внешний TTS (OpenAI / ElevenLabs) ---------------------------------- */
+  /* --- external TTS (OpenAI / ElevenLabs) ---------------------------------- */
   if (ttsCfg && (ttsCfg.provider === 'OpenAI' || ttsCfg.provider === 'ElevenLabs')) {
     if (currentAudio) {
       currentAudio.volume = curVolume; 
@@ -364,13 +369,13 @@ playback.addEventListener('click', async () => {
   }
 
   /* ─── SpeechSynthesis ───────────────────────────────────────────── */
-  /* 1. Управление уже идущим воспроизведением (пауза/продолжение) */
+  /* 1. Control already playing audio (pause/resume) */
   if (currentUtter) {
-    if (speechSynthesis.paused) {          // ► продолжить
+    if (speechSynthesis.paused) {          // ► resume
       speechSynthesis.resume();
       setPlayBtn('⏸', true);
       notifyTray('playing');
-    } else {                               // ❚❚ пауза
+    } else {                               // ❚❚ pause
       speechSynthesis.pause();
       setPlayBtn('▶', true);
       notifyTray('paused');
@@ -378,7 +383,7 @@ playback.addEventListener('click', async () => {
     return;
   }
 
-  /* 2. Запуск озвучки выделенного текста, если ничего не играет */
+  /* 2. Start speaking the selected text if nothing is playing */
   if (selected) {
     const u = new SpeechSynthesisUtterance(selected);
     u.volume = curVolume;
@@ -390,7 +395,7 @@ playback.addEventListener('click', async () => {
     return;
   }
 
-  /* 3. Запуск озвучки текущей реплики */
+  /* 3. Start speaking the current reply */
   const msg = currentAssistantElem();
   if (!msg) return;
 
@@ -412,23 +417,23 @@ stopBtn.addEventListener('click', ()=>{
   renderEmoji(playback);
 });
 
-// --- внедрение кнопки-закладки в каждую AI-реплику --------------------------
+// --- inject a bookmark button into every AI reply --------------------------
 function attachBookmark(msgEl){
   const dot = document.createElement('button');
   dot.className = 'bookmark-btn';
   msgEl.style.position='relative';
   msgEl.appendChild(dot);
 
-  // Получаем количество символов в тексте сообщения
+  // Get the number of characters in the message text
   const charCount = msgEl.textContent ? msgEl.textContent.length : 0;
 
   if(charCount > 0) {
-    // Создаем элемент для отображения количества символов
+    // Create an element to show the character count
     const charCountElement = document.createElement('span');
-    charCountElement.classList.add('char-count'); // Добавляем класс для стилизации
+    charCountElement.classList.add('char-count'); // Add a class for styling
     charCountElement.textContent = charCount;
 
-    // Вставляем элемент с количеством символов после bookmark-btn
+    // Insert the character-count element after bookmark-btn
     msgEl.appendChild(charCountElement);
   }
 
@@ -450,9 +455,9 @@ function renderEmoji(node){
   if(window.twemoji) twemoji.parse(node,TW);
 }
 
-// сразу прорисуем панель навигации
+// render the navigation panel right away
 renderEmoji(document.getElementById('nav'));
-// сразу прорисуем кнопку микрофона
+// render the microphone button right away
 // setInterval(() => {
 //       renderEmoji(document.getElementById('micBtn'));
 // }, 1500);
@@ -462,27 +467,27 @@ function hideUserCode(root){
   const mkIcon = f => `<span class="file-icon" title="${f.filename}">📄</span>`;
   let html = root.innerHTML;
 
-  // Находим первый ```startcode и последний ```endcode
+  // Find the first ```startcode and the last ```endcode
   const start = html.indexOf('```startcode');
   const end   = html.lastIndexOf('```endcode');
 
   if (start !== -1 && end !== -1 && end > start) {
     let codeBlock = html.slice(start + 12, end);
-    // Оставляем только куски "filename": "..."
+    // Keep only the pieces "filename": "..."
     let files = [];
-    // Грубый парсер: ищет все filename в тексте, игнорируя всё между ними
+    // Crude parser: finds all filenames in the text, ignoring everything between them
     codeBlock.replace(/"filename"\s*:\s*"([^"]+)"/g, (match, fname) => {
       files.push({filename: fname});
     });
 
-    // Заменяем только этот блок на иконки (если что-то нашли)
+    // Replace only this block with icons (if anything was found)
     if (files.length) {
-      html = html.slice(0, start) + files.map(mkIcon).join(' ') + html.slice(end + 11); // 11 = длина '```endcode'
+      html = html.slice(0, start) + files.map(mkIcon).join(' ') + html.slice(end + 11); // 11 = length of '```endcode'
       root.innerHTML = html;
     }
     return;
   }
-  // если блок не найден — не меняем
+  // if the block is not found — leave unchanged
 }
 
 function decodeHTMLEntities(str){
@@ -491,16 +496,16 @@ function decodeHTMLEntities(str){
   return txt.value;
 }
 
-// Примитивный markdown-фильтр для жирного/курсива/заголовков/ссылок
+// Primitive markdown filter for bold/italic/headings/links
 function simpleMarkdownToHtml(md) {
-  // 1. Сохраняем все <main ...>...</main>
+  // 1. Save all <main ...>...</main>
   const codeBlocks = [];
   md = md.replace(/<main[^>]*>[\s\S]*?<\/main>/gi, function(m) {
     codeBlocks.push(m);
-    return `\uFFF7main${codeBlocks.length-1}\uFFF8`; // Спец-плейсхолдер
+    return `\uFFF7main${codeBlocks.length-1}\uFFF8`; // Special placeholder
   });
 
-  // 2. Делаем markdown только по остальному
+  // 2. Apply markdown only to the rest
   md = md
     .replace(/^### (.*)$/gm, '<h3>$1</h3>')
     .replace(/^## (.*)$/gm, '<h2>$1</h2>')
@@ -513,81 +518,32 @@ function simpleMarkdownToHtml(md) {
     .replace(/^- (.*)$/gm, '<li>$1</li>')
     .replace(/\n{2,}/g, '<br><br>');
 
-  // 3. Восстанавливаем <main ...>...</main>
+  // 3. Restore <main ...>...</main>
   md = md.replace(/\uFFF7main(\d+)\uFFF8/g, (m, i) => codeBlocks[+i]);
 
   return md;
 }
 
 function enhanceCodeBlocks(root){
-  let html = root.innerHTML;
-  html = html
-    .replace(/\\u003c/g, '<')
-    .replace(/\\u003e/g, '>')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>');
-    
-  const patterns = [
-    { // code block
-      //re: /```([a-zA-Z0-9#+.\-]*)\n([\s\S]*?)```[\s]*((?=\n)|$)/gm,
-      re: /```(?!thoughts\b)([a-zA-Z0-9#+.\-]*)\n([\s\S]*?)(?!endthouts\b)```[\s]*((?=\n)|$)/gm,
-      getBlock: (m) => ({
-        type: 'code',
-        lang: (m[1] || 'code').toLowerCase(),
-        text: decodeHTMLEntities(m[2])
-      })
-    },
-    { // thoughts block (```thoughts ... endthouts```) for gpt-oss
-      re: /```thoughts\s*([\s\S]*?)\s*endthouts```/gi,
-      getBlock: (m) => ({
-        type: 'thou',
-        text: decodeHTMLEntities(m[1])
-      })
-    },
-    { // <think>...</think> for deepseek r1
-      re: /<think>\s*([\s\S]*?)\s*<\/think>/gi,
-      getBlock: (m) => ({
-        type: 'thou',
-        text: decodeHTMLEntities(m[1])
-      })
-    }
-  ];
-
-  // Собираем все совпадения с позиции и типом, чтобы отсортировать по порядку
-  let matches = [];
-  patterns.forEach(({re, getBlock}) => {
-    let m;
-    while (m = re.exec(html)) {
-      matches.push({
-        index: m.index,
-        lastIndex: re.lastIndex,
-        block: getBlock(m)
-      });
-    }
+  // Parsing is done by renderer/parser.js using the rules from parser-rules.json.
+  // The input is the same text as before (innerHTML); preprocessing (&lt; -> < etc.)
+  // is also described in parser-rules.json -> "preprocess".
+  const parts = window.OutputParser.parse(root.innerHTML).map(p => {
+    if (p.type === 'text')    return { type: 'html', content: p.text };
+    if (p.type === 'thought') return { type: 'thou', text: decodeHTMLEntities(p.text), label: p.label };
+    return { type: 'code', lang: p.lang, text: decodeHTMLEntities(p.text) };
   });
-  matches.sort((a, b) => a.index - b.index);
 
-  let last = 0;
-  const parts = [];
-  for (const match of matches) {
-    if (match.index > last) {
-      parts.push({type: 'html', content: html.slice(last, match.index)});
-    }
-    parts.push(match.block);
-    last = match.lastIndex;
-  }
-  if (last < html.length) parts.push({type:'html', content: html.slice(last)});
-
-  // Обработка и сборка
+  // Processing and assembly
   root.innerHTML = '';
   for(const p of parts){
     if(p.type === 'html'){
-      // текст просто пропускаем
+      // plain text is passed through as is
       const tmp = document.createElement('div');
       tmp.innerHTML = p.content;
       tmp.childNodes.forEach(n=>root.appendChild(n));
     } else if(p.type === 'code'){
-      // code оборачиваем в рамку
+      // wrap code in a frame
       const wrapper = document.createElement('main');
       wrapper.className = 'code-box';
 
@@ -604,17 +560,17 @@ function enhanceCodeBlocks(root){
       wrapper.append(header, pre);
       root.appendChild(wrapper);
     } else if(p.type === 'thou') {
-      // мысли оборачиваем в свою рамку
+      // wrap thoughts in their own frame
       const box   = document.createElement('main');
-      box.className = 'thought-box collapsed';   // по умолчанию свёрнута
+      box.className = 'thought-box collapsed';   // collapsed by default
 
       const head  = document.createElement('div');
       head.className = 'thought-header';
-      head.innerHTML = `<span>Thoughts</span>
+      head.innerHTML = `<span>${p.label || 'Thoughts'}</span>
                         <button class="toggle-thoughts">▼</button>`;
 
       const pre   = document.createElement('pre');
-      pre.textContent = p.text;  // или decodeHTMLEntities(p.text) если нужно
+      pre.textContent = p.text;  // or decodeHTMLEntities(p.text) if needed
 
       box.append(head, pre);
       root.appendChild(box);
@@ -638,7 +594,7 @@ function enhanceCodeBlocks(root){
     });
     root._copyDelegated = true;
   }
-  // делегируем раскрытие/сворачивание для всех .toggle-thoughts
+  // delegate expand/collapse for all .toggle-thoughts
   if(!root._thouToggle){
     root.addEventListener('click', e=>{
       const btn = e.target.closest('.toggle-thoughts');
@@ -655,13 +611,13 @@ function add(txt='',cls='system'){
   const d=document.createElement('div');
   d.className='msg '+cls;
   if(cls==='assistant') {
-    d.innerHTML=txt;
+    d.textContent=txt;
     if(txt == '') {
       if(!d.classList.contains('typing')) d.classList.add('typing');
     } else {
-      // на момент добавления сообщений из истории, нужно обработать текст который не пустой
+      // when adding messages from history, non-empty text has to be processed
       enhanceCodeBlocks(d);
-      attachBookmark(d); // вызов attachBookmark
+      attachBookmark(d); // call attachBookmark
     }
   } else if(cls==='user') {
     d.textContent=txt
@@ -707,9 +663,9 @@ function refreshBar(){
 let fontTries = 0;
 function ensureFontConfig() {
   const sz = getComputedStyle(document.documentElement).getPropertyValue('--chat-font');
-  if (!sz || sz === '0.7rem') { // если умолчание, а не твой из конфига
+  if (!sz || sz === '0.7rem') { // if it is the default, not the one from the config
     fontTries++;
-    if (fontTries < 4) setTimeout(window.api.check, 250); // ещё раз спросить конфиг
+    if (fontTries < 4) setTimeout(window.api.check, 250); // ask for the config once more
   }
   renderEmoji(document.getElementById('nav'));
 }
@@ -719,7 +675,7 @@ window.api.onCfg(c => {
   document.documentElement.style.setProperty('--chat-font', c.chat_font || '0.7rem');
   document.documentElement.style.setProperty('--input-font', c.input_font || '0.7rem');
   maxMsgs = c.history_max_messages || 0;
-  ensureFontConfig(); // проверить через 1 тик
+  ensureFontConfig(); // check after 1 tick
 });
 
 setTimeout(ensureFontConfig, 1000);
@@ -728,9 +684,10 @@ setTimeout(ensureFontConfig, 1000);
 //console.log("try to log2:");
 
 /* history */
-window.api.onHist(arr => {
-  chatInitialized = true;  // <- даже если arr.length === 0 (файла не было — всё ок)
-  // удалить "Initializing…" если она есть
+window.api.onHist(async arr => {
+  await parserRulesReady;       // parser rules must be loaded before the first render
+  chatInitialized = true;  // <- even if arr.length === 0 (no file existed — that's fine)
+  // remove "Initializing…" if present
   if(chat.firstChild && chat.firstChild.className && chat.firstChild.className.includes('system') && chat.firstChild.textContent.includes('Initializing')) {
     chat.removeChild(chat.firstChild);
   }
@@ -750,9 +707,9 @@ function tryInitLoop() {
     tryInitLoopTimeout = setTimeout(tryInitLoop, 5000);
   }
 }
-// Запуск цикла
+// Start the loop
 tryInitLoopTimeout = setTimeout(tryInitLoop, 5000);
-// Функция для отмены
+// Cancel function
 function cancelInitLoop() {
   if (tryInitLoopTimeout) {
     clearTimeout(tryInitLoopTimeout);
@@ -776,8 +733,8 @@ function send(){
     text = '```startcode\n' + JSON.stringify(codeFiles, null, 2) + '\n```endcode\n\n' + text;
   }
 
-  add(text||'<img>','user'); // тут добавляется текст в ленту чата
-  input.value=''; input.scrollTop=0; input.setSelectionRange(0,0);  // ← курсор в начало
+  add(text||'<img>','user'); // the text is added to the chat feed here
+  input.value=''; input.scrollTop=0; input.setSelectionRange(0,0);  // ← cursor to the start
 
   streamDiv=add('','assistant');
   window.api.send({ text, images: files.map(f=>f.data), reasoning });
@@ -785,25 +742,25 @@ function send(){
   if (recognizing) stopRec();
 }
 sendB.onclick=send;
-/* ----- send по Enter ----- */
+/* ----- send on Enter ----- */
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     send();
   }
-  // Если Shift+Enter — стандартное поведение: перенос строки
+  // If Shift+Enter — default behavior: new line
 });
 
 /* streaming */
 window.api.onChunk(t => {
   if (streamDiv){
-    // проверяем, «окно» ли мы у низа (≤ ~40 px)
+    // check whether we're near the bottom (≤ ~40 px)
     const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
 
     streamDiv.textContent += t;
 
     if (atBottom){
-      chat.scrollTop = chat.scrollHeight;   // скроллим только когда были внизу
+      chat.scrollTop = chat.scrollHeight;   // scroll only if we were at the bottom
     }
   }
 });
@@ -827,7 +784,7 @@ fileSel.onchange=async e=>{
       });
       files.push({name:f.name,data});
     }else{
-      await addCodeFile(f);     // новое
+      await addCodeFile(f);     // new
     }
   }
   fileSel.value=''; refreshBar();
@@ -838,7 +795,7 @@ async function addCodeFile(file){
   codeFiles.push({
     language : detectLanguage(file.name),
     filename : file.name,
-    code     : text.replace(/"/g,'\\"')   // экранируем
+    code     : text.replace(/"/g,'\\"')   // escape
   });
   refreshBar();
 }
@@ -861,17 +818,17 @@ function stopOWTimer() {
 /* misc UI */
 checkB.onclick=()=>{ add('⏳ Checking Ollama…'); window.api.check(); };
 window.api.onError(e=>add('⚠️ '+e));
-// Показываем "not running, waiting..." и начинаем проверку
+// Show "not running, waiting..." and start checking
 window.api.onOff(() => {
   //console.log('offline');
   add('⚠️ Ollama not running, waiting...');
   if (!ollamaWaitTimer) {
     ollamaWaitTimer = setInterval(() => {
-      window.api.check(); // дергает main.js (prepare), который снова попытается подключиться
+      window.api.check(); // calls main.js (prepare), which will try to connect again
     }, 5000);
   }
 });
-// Когда появилась "Ollama ready!" — останавливаем проверки
+// Once "Ollama ready!" — stop the checks
 window.api.onReady(() => {
   stopOWTimer();
   add('✅ Ollama ready!');

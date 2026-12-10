@@ -48,6 +48,18 @@ After build is complete, look for the .exe installer and/or the standalone archi
 
 ---
 
+## Parser rules (parser-rules.json)
+
+How a model reply is split into text / code / "Thoughts" blocks is described in **parser-rules.json** and implemented by `renderer/parser.js` (single left-to-right pass: once a thinking block is open, only its closing token is searched for, so fences, tags or the word `endthouts` inside the thoughts cannot break parsing).
+
+The file is read at startup exactly like *config.json*: a *parser-rules.json* next to the exe (current working directory) overrides the built-in one, so regexes can be changed without rebuilding. If the external file is broken, the built-in one is used; a single broken regex is skipped with a warning in the console, the other rules keep working.
+
+- Regexes are strings in the form `"/pattern/flags"` (double every backslash in JSON). Flag `g` is added automatically.
+- `thoughts[]` - one entry per thinking format: `open`, `close`, `label`, optional `closeMode` (`"first"` by default, `"last"` = the last closing token before the next opening one), optional `orphanClose` (reply starts with thoughts and has only `</think>`), `enabled: false` to switch an entry off.
+- `code` - fenced code. `{{fence}}` / `{{fenceChar}}` in `close` are substituted with the opening fence, so ```` ````markdown ```` may contain nested ``` blocks.
+- `strip[]` - service tokens removed from plain text (`<|return|>`, `<end_of_turn>`, ...).
+- `preprocess[]` - replacements applied to the raw text before parsing.
+
 ## Contribution & License
 
 Feel free to fork and modify for your own needs.

@@ -42,7 +42,7 @@ body * {font-family:Arial,Helvetica,sans-serif,"Segoe UI Emoji","Apple Color Emo
 .user  {background:#fff;color:#000;align-self:flex-end;border:1px solid #dcdcdc;}
 .assistant{background:#e8f4ff;color:#034c7c;align-self:flex-start;border:1px solid #c2e1ff;}
 
-/* — закладки и панель навигации — */
+/* — bookmarks and navigation panel — */
 .bookmark-btn{
   position:absolute;top:0px;right:-16px;
   width:10px;height:14px;border:1px solid #888;border-radius:50%;
@@ -144,7 +144,7 @@ body * {font-family:Arial,Helvetica,sans-serif,"Segoe UI Emoji","Apple Color Emo
   animation: fadeinout 1.2s;
 }
 .char-count {
-  display: relative; /* Отображает элемент как блочный, выстраивая его вертикально */
+  display: relative; /* Displays the element as a block, stacking it vertically */
   position: absolute;
   text-align: left;
   top: 22px;
@@ -225,7 +225,7 @@ body * {font-family:Arial,Helvetica,sans-serif,"Segoe UI Emoji","Apple Color Emo
 <body>
   <div id="chat"></div>
   <div id="file-bar"></div>
-  <!-- навигация по закладкам + TTS -->
+  <!-- bookmark navigation + TTS -->
   <div id="nav">
     <button id="navUp"   disabled>▲</button>
     <button id="playback">🔊</button>
@@ -267,6 +267,7 @@ body * {font-family:Arial,Helvetica,sans-serif,"Segoe UI Emoji","Apple Color Emo
     </div>
   </div>
 
+<script src="parser.js"></script>
 <script src="renderer.js"></script>
 </body>
 </html>

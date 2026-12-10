@@ -16,7 +16,8 @@ contextBridge.exposeInMainWorld('api', {
 });
 
 contextBridge.exposeInMainWorld('appConfig', {
-  get: () => ipcRenderer.invoke('cfg:get')   // async Promise с полным конфигом
+  get: () => ipcRenderer.invoke('cfg:get'),   // async Promise with the full config
+  getParserRules: () => ipcRenderer.invoke('cfg:parser')   // parser-rules.json
 });
 
 contextBridge.exposeInMainWorld('ttsSettings',{

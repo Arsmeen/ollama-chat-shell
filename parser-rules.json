@@ -1,0 +1,88 @@
+{
+  "_help": [
+    "Rules for parsing the model reply. Read at startup like config.json: if a parser-rules.json lies next to the exe it is used, otherwise the built-in one.",
+    "Regexes are written as a string like \"/pattern/flags\" (every backslash must be doubled in JSON). Flag g is added automatically.",
+    "A broken rule is skipped with a console warning, the others keep working.",
+    "The order of rules in thoughts matters only if two rules start at the same position."
+  ],
+
+  "trimTextEdges": true,
+
+  "preprocess": [
+    { "pattern": "/\\\\u003c/g", "replace": "<" },
+    { "pattern": "/\\\\u003e/g", "replace": ">" },
+    { "pattern": "/&lt;/g",     "replace": "<" },
+    { "pattern": "/&gt;/g",     "replace": ">" }
+  ],
+
+  "strip": [
+    "/<\\|channel\\|>final<\\|message\\|>/",
+    "/<\\|start\\|>assistant/",
+    "/<\\|(?:return|call|end|im_end|im_start|eot_id|endoftext|end_of_text)\\|>/",
+    "/<\\|begin_of_solution\\|>|<\\|end_of_solution\\|>/",
+    "/<end_of_turn>|<\\/s>/"
+  ],
+
+  "thoughts": [
+    {
+      "name": "soulchat",
+      "label": "Thoughts",
+      "_comment": "The format lib/ollama.js builds from delta.reasoning. closeMode=last: the LAST endthouts before the next block opening is the closing one, even if the word occurs inside the thoughts themselves. The ``` fence after endthouts is optional.",
+      "open":  "/```thoughts[ \\t]*\\r?\\n?/i",
+      "close": "/\\r?\\n?[ \\t]*endthouts[ \\t]*(?:`{3})?/i",
+      "closeMode": "last"
+    },
+    {
+      "name": "think",
+      "label": "Thoughts",
+      "_comment": "deepseek-r1, qwen3, qwq, etc. orphanClose: if the reply has only </think> without <think> (the tag was in the prompt template), everything before it is treated as thoughts.",
+      "open":  "/<think>[ \\t]*\\r?\\n?/i",
+      "close": "/\\r?\\n?[ \\t]*<\\/think>/i",
+      "orphanClose": true
+    },
+    {
+      "name": "thinking",
+      "label": "Thoughts",
+      "open":  "/<thinking>[ \\t]*\\r?\\n?/i",
+      "close": "/\\r?\\n?[ \\t]*<\\/thinking>/i"
+    },
+    {
+      "name": "thought",
+      "label": "Thoughts",
+      "open":  "/<thought>[ \\t]*\\r?\\n?/i",
+      "close": "/\\r?\\n?[ \\t]*<\\/thought>/i"
+    },
+    {
+      "name": "reasoning",
+      "label": "Thoughts",
+      "open":  "/<reasoning>[ \\t]*\\r?\\n?/i",
+      "close": "/\\r?\\n?[ \\t]*<\\/reasoning>/i"
+    },
+    {
+      "name": "magistral",
+      "label": "Thoughts",
+      "open":  "/\\[THINK\\][ \\t]*\\r?\\n?/",
+      "close": "/\\r?\\n?[ \\t]*\\[\\/THINK\\]/"
+    },
+    {
+      "name": "begin_of_thought",
+      "label": "Thoughts",
+      "open":  "/<\\|begin_of_thought\\|>[ \\t]*\\r?\\n?/",
+      "close": "/\\r?\\n?[ \\t]*<\\|end_of_thought\\|>/"
+    },
+    {
+      "name": "harmony-analysis",
+      "label": "Thoughts",
+      "_comment": "gpt-oss in raw harmony format (when the server did not split reasoning/content).",
+      "open":  "/<\\|channel\\|>analysis<\\|message\\|>/",
+      "close": "/<\\|end\\|>|<\\|start\\|>assistant(?=<\\|channel\\|>)|(?=<\\|channel\\|>final<\\|message\\|>)/"
+    }
+  ],
+
+  "code": {
+    "_comment": "{{fence}} and {{fenceChar}} are substituted automatically: a block can be closed only by a fence of the same character and not shorter than the opening one (````markdown ... ```` may contain nested ``` blocks). An unclosed block (cut-off reply) is shown as code up to the end of the text.",
+    "defaultLang": "code",
+    "open":  "/(?<fence>`{3,}|~{3,})(?!thoughts\\b)(?<lang>[\\w#+.\\-]*)(?:[ \\t]+[^`\\n]*)?[ \\t]*\\r?\\n/",
+    "close": "/\\r?\\n?{{fence}}{{fenceChar}}*[ \\t]*(?=\\r?\\n|$)/"
+  }
+}
