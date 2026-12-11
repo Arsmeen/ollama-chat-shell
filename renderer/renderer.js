@@ -576,6 +576,19 @@ function enhanceCodeBlocks(root){
         const code    = codeBox && codeBox.querySelector('pre code');
         if(code){
           navigator.clipboard.writeText(code.textContent);
+
+          // select the copied text so it is clear what is in the clipboard
+          const sel = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(code);
+          sel.removeAllRanges();
+          sel.addRange(range);
+
+          // the selection disappears on the next click, so also mark the last copied box
+          document.querySelectorAll('.code-box.last-copied')
+            .forEach(b => b.classList.remove('last-copied'));
+          codeBox.classList.add('last-copied');
+
           let hint = document.createElement('span');
           hint.textContent  = 'stored to clipboard';
           hint.className = 'copy-hint';

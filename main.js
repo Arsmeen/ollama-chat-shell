@@ -85,14 +85,12 @@ let isQuitting = false;
 
 let isGenerating = false;
 let isWindowHidden = false;
-let blinkTimer = null;
-let blinkState = false;
-let ttsBlinkTimer = null;
-let ttsBlinkState = false;
 // Icon paths
 const trayIconNormal = path.join(__dirname, 'assets', 'tray.ico');
 const trayIconBlink = path.join(__dirname, 'assets', 'tray_blink.ico');
 const trayIconPlay   = path.join(__dirname, 'assets', 'tray_play.ico');
+const trayIconWrite  = path.join(__dirname, 'assets', 'tray_write.ico');   // pencil: tokens are arriving
+const trayIconWait   = path.join(__dirname, 'assets', 'tray_wait.ico');    // three dots: request sent, no tokens yet
 
 let win;
 function send(ch, ...a) { win.webContents.send(ch, ...a); }
@@ -159,36 +157,62 @@ function createWindow() {
 function sendCmd(cmd){ BrowserWindow.getAllWindows()
   .forEach(w=>w.webContents.send('tts-command',cmd)); }
 
-ipcMain.on('tts-state', (_, state) => {
+/* ---------- tray icon state ----------
+ * One timer, one place that decides which icon is shown. While at least one flag is set
+ * the tray icon alternates between the normal icon and the icon of the flag with the
+ * highest priority (writing > waiting > unread > speaking).
+ */
+const TRAY_BLINK_MS = 600;
+const trayFlags = { waiting: false, writing: false, unread: false, speaking: false };
+let trayTimer = null;
+let trayPhase = false;     // true = overlay icon is shown, false = normal icon
+let trayLastOverlay = null;
+
+function trayOverlayIcon() {
+  if (trayFlags.writing)  return trayIconWrite;   // tokens are arriving
+  if (trayFlags.waiting)  return trayIconWait;    // request sent, waiting for the first token
+  if (trayFlags.unread)   return trayIconBlink;   // new reply while the window is hidden
+  if (trayFlags.speaking) return trayIconPlay;    // TTS is playing
+  return null;
+}
+
+function refreshTray() {
   if (!tray) return;
-
-  if (state === 'playing'){
-    clearInterval(ttsBlinkTimer);
-    ttsBlinkTimer = setInterval(() => {
-      ttsBlinkState = !ttsBlinkState;
-      tray.setImage(ttsBlinkState ? trayIconPlay : trayIconNormal);
-    }, 500);
-
-  } else {                 // paused / stopped
-    clearInterval(ttsBlinkTimer);
-    ttsBlinkTimer = null;
-    tray.setImage(state==='paused' ? trayIconNormal : trayIconNormal);
+  const icon = trayOverlayIcon();
+  if (!icon) {                                    // nothing to signal
+    clearInterval(trayTimer);
+    trayTimer = null;
+    trayPhase = false;
+    trayLastOverlay = null;
+    tray.setImage(trayIconNormal);
+    return;
   }
-});
-
-function startTrayBlink() {
-  if (blinkTimer) return;
-  blinkTimer = setInterval(() => {
-    blinkState = !blinkState;
-    tray.setImage(blinkState ? trayIconBlink : trayIconNormal);
-  }, 600);
+  if (icon !== trayLastOverlay) {                 // the state changed: show the new icon right away
+    trayLastOverlay = icon;
+    trayPhase = true;
+  }
+  if (!trayTimer) {                               // first flag: show the overlay right away
+    trayPhase = true;
+    trayTimer = setInterval(() => {
+      trayPhase = !trayPhase;
+      const ic = trayOverlayIcon();
+      if (!ic) return refreshTray();
+      tray.setImage(trayPhase ? ic : trayIconNormal);
+    }, TRAY_BLINK_MS);
+  }
+  tray.setImage(trayPhase ? icon : trayIconNormal);
 }
 
-function stopTrayBlink() {
-  if (blinkTimer) clearInterval(blinkTimer);
-  blinkTimer = null;
-  tray.setImage(trayIconNormal);
+function setTrayFlag(name, value) {
+  if (trayFlags[name] === value) return;
+  trayFlags[name] = value;
+  refreshTray();
 }
+
+ipcMain.on('tts-state', (_, state) => setTrayFlag('speaking', state === 'playing'));
+
+function startTrayBlink() { setTrayFlag('unread', true); }
+function stopTrayBlink()  { setTrayFlag('unread', false); }
 
 async function prepare() {
   if (!(await isServerUp())) { send('ollama:offline'); return; }
@@ -251,17 +275,31 @@ ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
 
   let ans = '';
   isGenerating = true;
+  setTrayFlag('waiting', true);
+  let gotToken = false;
   stream.on('token', t => {
+    if (!gotToken) {                         // first token (thoughts included): waiting -> writing
+      gotToken = true;
+      setTrayFlag('writing', true);          // set first, so there is no gap without an icon
+      setTrayFlag('waiting', false);
+    }
     ans += t;
     send('chat:chunk', t);
   });
   stream.once('end', () => {
     isGenerating = false;
+    setTrayFlag('writing', false);
+    setTrayFlag('waiting', false);
     if (isWindowHidden) startTrayBlink();
     else stopTrayBlink();
     history.addEntry(cfg, { user: text, ai: ans });
     send('chat:done');
   });
-  stream.on('error', e => send('chat:error', e.toString()));
+  stream.on('error', e => {
+    isGenerating = false;
+    setTrayFlag('writing', false);
+    setTrayFlag('waiting', false);
+    send('chat:error', e.toString());
+  });
   return null;
 });
