@@ -8,6 +8,7 @@
   "start_prompt": "Hello! How are you?",
   "history_max_file_kb": 1500,
   "history_max_chars": 300000,
+  "history_include_thoughts": false,
   "history_dir": "./chat_history",
   "history_max_messages": 30,
   "chat_font": "0.8rem",

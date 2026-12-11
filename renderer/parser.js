@@ -147,10 +147,12 @@
       if (s.trim()) parts.push({ type: 'text', text: s });
     };
 
-    const pushThought = (rule, content, closed) => {
+    // from/to = offsets of the whole block (with its tokens) in the parsed text
+    const pushThought = (rule, content, closed, from, to) => {
       content = content.trim();
-      if (!content) return;                 // an empty <think></think> (qwen3 /no_think) is not rendered
-      parts.push({ type: 'thought', rule: rule.name, label: rule.label, text: content, closed });
+      // an empty <think></think> (qwen3 /no_think) is not rendered (unless keepEmpty is set)
+      if (!content && !(opts && opts.keepEmpty)) return;
+      parts.push({ type: 'thought', rule: rule.name, label: rule.label, text: content, closed, from, to });
     };
 
     while (pos < n) {
@@ -174,7 +176,7 @@
 
       /* 2a. "orphan" closing tag: everything before it is thoughts */
       if (kind === 'orphan') {
-        pushThought(rule, text.slice(0, m.index), true);
+        pushThought(rule, text.slice(0, m.index), true, 0, m.index + m[0].length);
         pos = m.index + m[0].length;
         continue;
       }
@@ -202,11 +204,11 @@
         }
 
         if (closeM) {
-          pushThought(rule, text.slice(start, closeM.index), true);
+          pushThought(rule, text.slice(start, closeM.index), true, m.index, closeM.index + closeM[0].length);
           pos = closeM.index + closeM[0].length;
         } else {
           // not closed (reply cut off / stream still going) — everything up to the region boundary is thoughts
-          pushThought(rule, text.slice(start, regionEnd), false);
+          pushThought(rule, text.slice(start, regionEnd), false, m.index, regionEnd);
           pos = regionEnd;
         }
         continue;
@@ -241,5 +243,19 @@
     return text;
   }
 
-  return { configure, parse, markdown, isConfigured: () => !!compiled };
+  // Returns the text with all thinking blocks cut out (used to keep thoughts out of the
+  // prompt context). Works on the ORIGINAL text: no entity decoding, no service-token
+  // stripping, everything outside the thinking blocks is left exactly as it was.
+  function stripThoughts(text) {
+    text = String(text ?? '');
+    if (!compiled) return text;
+    const blocks = parse(text, { preprocess: false, keepEmpty: true }).filter(p => p.type === 'thought');
+    if (!blocks.length) return text;
+    let out = '', last = 0;
+    for (const b of blocks) { out += text.slice(last, b.from); last = b.to; }
+    out += text.slice(last);
+    return out.replace(/^\s+/, '');         // no blank lines left where the block used to be
+  }
+
+  return { configure, parse, markdown, stripThoughts, isConfigured: () => !!compiled };
 });

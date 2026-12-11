@@ -25,6 +25,7 @@ function loadParserRules() {
   return require('./parser-rules.json');
 }
 const parserRules = loadParserRules();
+require('./renderer/parser.js').configure(parserRules);   // main process uses it to cut thoughts out of the context
 ipcMain.handle('cfg:parser', () => parserRules);
 
 ipcMain.handle('cfg:get', () => {
@@ -225,7 +226,7 @@ ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
           last = history.loadDayEntries(cfg).slice(((0 - mesInclIfImg))); // if the last pair is needed
         }
         //console.log("mesInclIfImg: ",mesInclIfImg);
-        return last.map(e => `User: ${e.user}\nAssistant: ${e.ai}`).join('\n');
+        return last.map(e => history.formatEntry(cfg, e)).join('\n');
         // return allCtx;
       })()
     : allCtx;

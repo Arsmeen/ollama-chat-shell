@@ -61,6 +61,10 @@ The file is read at startup exactly like *config.json*: a *parser-rules.json* ne
 - `preprocess[]` - replacements applied to the raw text before parsing.
 - `markdown[]` - simple `pattern -> replacement` rules for plain text (bold, headings, links, horizontal rule `---` -> `<hr>`, ...). Applied top to bottom; the replacement is a normal JS replace string (`$1`, `$2`, `$&`). Code and thought boxes are never touched.
 
+### Thoughts in the prompt context
+
+By default the thinking blocks of previous replies are **not** sent back to the model (they only eat context, and the chat history on disk is not changed). They are cut out with the same `thoughts[]` rules from parser-rules.json, before `history_max_chars` is applied. Set `"history_include_thoughts": true` in config.json to send them anyway.
+
 ## Contribution & License
 
 Feel free to fork and modify for your own needs.
