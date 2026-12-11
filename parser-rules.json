@@ -79,6 +79,27 @@
     }
   ],
 
+  "markdown": [
+    { "_comment": "Simple 'pattern -> replacement' rules for plain text (code and thought boxes are never touched). Applied top to bottom. Replacement is a normal JS replace string: $1, $2 are capture groups, $& is the whole match. Flags: g is added automatically, use m to make ^ and $ match per line." },
+
+    { "_comment": "Horizontal rule: a line that consists only of --- . Turned into a marker line first, the cleanup rule at the bottom removes the extra line breaks around it.",
+      "pattern": "/^---[ \\t]*$/gm", "replace": "<hr>" },
+
+    { "pattern": "/^### (.*)$/gm", "replace": "<h3>$1</h3>" },
+    { "pattern": "/^## (.*)$/gm",  "replace": "<h2>$1</h2>" },
+    { "pattern": "/^# (.*)$/gm",   "replace": "<h1>$1</h1>" },
+    { "pattern": "/\\*\\*([\\s\\S]+?)\\*\\*/g", "replace": "<b>$1</b>" },
+    { "pattern": "/^\\* (.+)$/gm", "replace": "<span class=\"md-bullet\">$1</span>" },
+    { "pattern": "/(^|[^`])`([^`\\n\\r]+?)`(?!`)/g", "replace": "$1<span class=\"inline-code\">$2</span>" },
+    { "pattern": "/\\*([^\\n\\r*]+?)\\*/g", "replace": "<i>$1</i>" },
+    { "pattern": "/\\[([^\\]]+)\\]\\(([^\\)]+)\\)/g", "replace": "<a href=\"$2\" target=\"_blank\">$1</a>" },
+    { "pattern": "/^- (.*)$/gm", "replace": "<li>$1</li>" },
+    { "pattern": "/\\n{2,}/g", "replace": "<br><br>" },
+
+    { "_comment": "Cleanup: no extra line breaks around <hr> (it already has its own margins in CSS).",
+      "pattern": "/(?:<br>|\\r?\\n)*<hr>(?:<br>|\\r?\\n)*/g", "replace": "<hr>" }
+  ],
+
   "code": {
     "_comment": "{{fence}} and {{fenceChar}} are substituted automatically: a block can be closed only by a fence of the same character and not shorter than the opening one (````markdown ... ```` may contain nested ``` blocks). An unclosed block (cut-off reply) is shown as code up to the end of the text.",
     "defaultLang": "code",

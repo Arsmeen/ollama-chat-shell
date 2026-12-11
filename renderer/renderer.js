@@ -496,30 +496,22 @@ function decodeHTMLEntities(str){
   return txt.value;
 }
 
-// Primitive markdown filter for bold/italic/headings/links
+// Markdown filter. The replacement rules live in parser-rules.json -> "markdown".
 function simpleMarkdownToHtml(md) {
-  // 1. Save all <main ...>...</main>
+  // 1. Save all <main ...>...</main> (code and thought boxes must stay untouched).
+  // The placeholder sits on its own line, so line-based rules (^---$, ^# ...) still
+  // work for text that directly follows a box.
   const codeBlocks = [];
   md = md.replace(/<main[^>]*>[\s\S]*?<\/main>/gi, function(m) {
     codeBlocks.push(m);
-    return `\uFFF7main${codeBlocks.length-1}\uFFF8`; // Special placeholder
+    return `\n\uFFF7main${codeBlocks.length-1}\uFFF8\n`; // Special placeholder
   });
 
-  // 2. Apply markdown only to the rest
-  md = md
-    .replace(/^### (.*)$/gm, '<h3>$1</h3>')
-    .replace(/^## (.*)$/gm, '<h2>$1</h2>')
-    .replace(/^# (.*)$/gm, '<h1>$1</h1>')
-    .replace(/\*\*([\s\S]+?)\*\*/g, '<b>$1</b>')
-    .replace(/^\* (.+)$/gm, '<span class="md-bullet">$1</span>')
-    .replace(/(^|[^`])`([^`\n\r]+?)`(?!`)/g, '$1<span class="inline-code">$2</span>')
-    .replace(/\*([^\n\r*]+?)\*/g, '<i>$1</i>')
-    .replace(/\[([^\]]+)\]\(([^\)]+)\)/g, '<a href="$2" target="_blank">$1</a>')
-    .replace(/^- (.*)$/gm, '<li>$1</li>')
-    .replace(/\n{2,}/g, '<br><br>');
+  // 2. Apply markdown rules only to the rest
+  md = window.OutputParser.markdown(md);
 
   // 3. Restore <main ...>...</main>
-  md = md.replace(/\uFFF7main(\d+)\uFFF8/g, (m, i) => codeBlocks[+i]);
+  md = md.replace(/\n?\uFFF7main(\d+)\uFFF8\n?/g, (m, i) => codeBlocks[+i]);
 
   return md;
 }

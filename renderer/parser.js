@@ -70,13 +70,21 @@
 
   function configure(rules) {
     rules = rules || {};
-    const out = { pre: [], strip: [], thoughts: [], code: null, trimTextEdges: rules.trimTextEdges !== false };
+    const out = { pre: [], strip: [], md: [], thoughts: [], code: null, trimTextEdges: rules.trimTextEdges !== false };
 
     for (const [i, p] of (rules.preprocess || []).entries()) {
       try {
         const re = build(p.pattern);
         if (re) out.pre.push({ re, to: p.replace ?? '' });
       } catch (e) { console.warn('[parser-rules] preprocess[' + i + ']: ' + e.message); }
+    }
+
+    for (const [i, m] of (rules.markdown || []).entries()) {
+      if (!m || m.pattern === undefined) continue;     // comment-only entries
+      try {
+        const re = build(m.pattern);
+        if (re) out.md.push({ re, to: m.replace ?? '' });
+      } catch (e) { console.warn('[parser-rules] markdown[' + i + ']: ' + e.message + ' — rule skipped'); }
     }
 
     for (const [i, spec] of (rules.strip || []).entries()) {
@@ -226,5 +234,12 @@
     return parts;
   }
 
-  return { configure, parse, isConfigured: () => !!compiled };
+  // Applies the "markdown" replacement rules (parser-rules.json) to a piece of plain text
+  function markdown(text) {
+    if (!compiled) return text;
+    for (const r of compiled.md) text = text.replace(r.re, r.to);
+    return text;
+  }
+
+  return { configure, parse, markdown, isConfigured: () => !!compiled };
 });

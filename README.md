@@ -59,6 +59,7 @@ The file is read at startup exactly like *config.json*: a *parser-rules.json* ne
 - `code` - fenced code. `{{fence}}` / `{{fenceChar}}` in `close` are substituted with the opening fence, so ```` ````markdown ```` may contain nested ``` blocks.
 - `strip[]` - service tokens removed from plain text (`<|return|>`, `<end_of_turn>`, ...).
 - `preprocess[]` - replacements applied to the raw text before parsing.
+- `markdown[]` - simple `pattern -> replacement` rules for plain text (bold, headings, links, horizontal rule `---` -> `<hr>`, ...). Applied top to bottom; the replacement is a normal JS replace string (`$1`, `$2`, `$&`). Code and thought boxes are never touched.
 
 ## Contribution & License
 
