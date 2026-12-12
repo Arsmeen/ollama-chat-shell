@@ -1,4 +1,6 @@
 {
+  "ollama_host": "127.0.0.1",
+  "ollama_port": 11434,
   "model": "gemma3:12b",
   "generate_with_images": true,
   "image_pre_message": "*There is a picture attached to the last message, be sure to look at it*",

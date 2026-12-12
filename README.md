@@ -48,6 +48,17 @@ After build is complete, look for the .exe installer and/or the standalone archi
 
 ---
 
+## Remote Ollama server
+
+By default the app talks to a local Ollama (`127.0.0.1:11434`). To use a server on another machine set in config.json:
+
+```json
+"ollama_host": "192.168.1.50",
+"ollama_port": 11434
+```
+
+`ollama_host` also accepts `host:port`, or a full URL such as `https://ollama.example.com` (for a server behind a reverse proxy; the port is then taken from the URL unless `ollama_port` is set). If both options are missing or invalid, `127.0.0.1:11434` is used. The app uses only the HTTP API (also to check for and download the model), so the `ollama` command line tool is not needed on the machine where the chat runs. On the server side Ollama must listen on the network (`OLLAMA_HOST=0.0.0.0`) and the port must be open in the firewall.
+
 ## Parser rules (parser-rules.json)
 
 How a model reply is split into text / code / "Thoughts" blocks is described in **parser-rules.json** and implemented by `renderer/parser.js` (single left-to-right pass: once a thinking block is open, only its closing token is searched for, so fences, tags or the word `endthouts` inside the thoughts cannot break parsing).

@@ -2,13 +2,14 @@ const { app, BrowserWindow, ipcMain, Tray, Menu } = require('electron');
 const path = require('path');
 const fs   = require('fs');
 
-const { isServerUp, ensureModel, askStream, generateStream } = require('./lib/ollama.js');
+const { configure: configureOllama, getBaseUrl, isServerUp, ensureModel, askStream, generateStream } = require('./lib/ollama.js');
 const history = require('./lib/history.js');
 
 /* ---------- config ---------- */
 const built = require('./config.json');
 const ext   = path.join(process.cwd(), 'config.json');
 const cfg   = fs.existsSync(ext) ? JSON.parse(fs.readFileSync(ext, 'utf8')) : built;
+configureOllama(cfg);   // server address from ollama_host / ollama_port (defaults: 127.0.0.1:11434)
 
 /* ---------- parser rules (parser-rules.json) ---------- */
 // same as config.json: a file next to the app (cwd) takes priority over the built-in one,
@@ -215,8 +216,15 @@ function startTrayBlink() { setTrayFlag('unread', true); }
 function stopTrayBlink()  { setTrayFlag('unread', false); }
 
 async function prepare() {
-  if (!(await isServerUp())) { send('ollama:offline'); return; }
-  const ismodel = await ensureModel(cfg.model);
+  if (!(await isServerUp())) { send('ollama:offline', getBaseUrl()); return; }
+  let ismodel;
+  try {
+    ismodel = await ensureModel(cfg.model);
+  } catch (e) {                                   // the server went away while we were talking to it
+    console.error('[ollama] ensureModel failed:', e.message);
+    send('ollama:offline', getBaseUrl());
+    return;
+  }
   if(ismodel) {
     send('model:ready');
     send('chat:history', history.loadDayEntries(cfg));

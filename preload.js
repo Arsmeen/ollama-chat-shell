@@ -10,7 +10,7 @@ contextBridge.exposeInMainWorld('api', {
   onCfg  : fn => ipcRenderer.on('app:config',   (_e,c)=>fn(c)),
 
   onError : fn => ipcRenderer.on('chat:error',   (_e,e)=>fn(e)),
-  onOff   : fn => ipcRenderer.on('ollama:offline',()=>fn()),
+  onOff   : fn => ipcRenderer.on('ollama:offline',(_e,url)=>fn(url)),
   onReady : fn => ipcRenderer.on('model:ready',  ()=>fn()),
   onWrong : fn => ipcRenderer.on('model:wrong',  ()=>fn())
 });

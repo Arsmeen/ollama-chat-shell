@@ -824,9 +824,9 @@ function stopOWTimer() {
 checkB.onclick=()=>{ add('⏳ Checking Ollama…'); window.api.check(); };
 window.api.onError(e=>add('⚠️ '+e));
 // Show "not running, waiting..." and start checking
-window.api.onOff(() => {
+window.api.onOff((url) => {
   //console.log('offline');
-  add('⚠️ Ollama not running, waiting...');
+  add('⚠️ Ollama not running' + (url ? ' at ' + url : '') + ', waiting...');
   if (!ollamaWaitTimer) {
     ollamaWaitTimer = setInterval(() => {
       window.api.check(); // calls main.js (prepare), which will try to connect again
