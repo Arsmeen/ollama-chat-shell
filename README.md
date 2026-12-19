@@ -48,6 +48,10 @@ After build is complete, look for the .exe installer and/or the standalone archi
 
 ---
 
+## Attachments
+
+Which files can be attached (with the Files button or by dragging them onto the input bar) is set in config.json -> `allowed_file_extensions` (a list like `[".js", ".py", ".csv"]`; images are always allowed). Add an extension there and it works for both the file dialog and drag & drop.
+
 ## Remote Ollama server
 
 By default the app talks to a local Ollama (`127.0.0.1:11434`). To use a server on another machine set in config.json:
@@ -70,6 +74,7 @@ The file is read at startup exactly like *config.json*: a *parser-rules.json* ne
 - `code` - fenced code. `{{fence}}` / `{{fenceChar}}` in `close` are substituted with the opening fence, so ```` ````markdown ```` may contain nested ``` blocks.
 - `strip[]` - service tokens removed from plain text (`<|return|>`, `<end_of_turn>`, ...).
 - `preprocess[]` - replacements applied to the raw text before parsing.
+- `tables` - GitHub-style tables (`| a | b |`, a `|---|---|` row, then rows) are shown as real HTML tables; `:---`, `:---:`, `---:` set the column alignment. The look is set by the `.md-table` rules in index.html.
 - `markdown[]` - simple `pattern -> replacement` rules for plain text (bold, headings, links, horizontal rule `---` -> `<hr>`, ...). Applied top to bottom; the replacement is a normal JS replace string (`$1`, `$2`, `$&`). Code and thought boxes are never touched.
 
 ### Thoughts in the prompt context

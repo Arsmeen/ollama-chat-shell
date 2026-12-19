@@ -70,7 +70,7 @@
 
   function configure(rules) {
     rules = rules || {};
-    const out = { pre: [], strip: [], md: [], thoughts: [], code: null, trimTextEdges: rules.trimTextEdges !== false };
+    const out = { pre: [], strip: [], md: [], tables: null, thoughts: [], code: null, trimTextEdges: rules.trimTextEdges !== false };
 
     for (const [i, p] of (rules.preprocess || []).entries()) {
       try {
@@ -83,8 +83,22 @@
       if (!m || m.pattern === undefined) continue;     // comment-only entries
       try {
         const re = build(m.pattern);
-        if (re) out.md.push({ re, to: m.replace ?? '' });
+        if (re) out.md.push({ re, to: m.replace ?? '', inline: !!m.inline });
       } catch (e) { console.warn('[parser-rules] markdown[' + i + ']: ' + e.message + ' — rule skipped'); }
+    }
+
+    const tb = rules.tables;
+    if (tb && tb.enabled !== false) {
+      const dc = safeBuild(tb.delimiterCell || '/^\\s*:?-+:?\\s*$/', 'tables.delimiterCell');
+      if (dc) {
+        out.tables = {
+          delimiterCell: new RegExp(dc.source, dc.flags.replace('g', '')),   // for .test()
+          wrapClass:  tb.wrapClass  ?? 'md-table-wrap',
+          tableClass: tb.tableClass ?? 'md-table',
+          sepRowClass: tb.sepRowClass ?? 'sep',
+          align: Object.assign({ left: 'al-l', center: 'al-c', right: 'al-r' }, tb.alignClasses)
+        };
+      }
     }
 
     for (const [i, spec] of (rules.strip || []).entries()) {
@@ -236,11 +250,101 @@
     return parts;
   }
 
+  /* ---------- tables (GitHub-flavoured markdown) ---------- */
+
+  // "| a | b |" -> ['a', 'b']; \| is a literal pipe inside a cell
+  function splitRow(line) {
+    let s = line.replace(/\r$/, '').trim();
+    if (s.startsWith('|')) s = s.slice(1);
+    if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+    const cells = [];
+    let cur = '';
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === '\\' && s[i + 1] === '|') { cur += '|'; i++; }
+      else if (s[i] === '|') { cells.push(cur.trim()); cur = ''; }
+      else cur += s[i];
+    }
+    cells.push(cur.trim());
+    return cells;
+  }
+
+  // A line made only of "---", ":--", "--:", ":-:" cells (and containing a pipe, so a lone --- stays a rule)
+  function isDelimiterRow(line, t) {
+    return line.includes('|') && splitRow(line).every(c => t.delimiterCell.test(c));
+  }
+
+  function renderTable(head, aligns, rows, t, inline) {
+    const cls = i => (aligns[i] && t.align[aligns[i]]) ? ' class="' + t.align[aligns[i]] + '"' : '';
+    const th = head.map((c, i) => '<th' + cls(i) + '>' + inline(c) + '</th>').join('');
+    const trs = rows.map(r =>
+      '<tr' + (r.sep ? ' class="' + t.sepRowClass + '"' : '') + '>' +
+      r.cells.map((c, i) => '<td' + cls(i) + '>' + inline(c) + '</td>').join('') + '</tr>').join('');
+    // no whitespace between the tags: the chat bubble uses white-space: pre-wrap
+    return '<div class="' + t.wrapClass + '"><table class="' + t.tableClass + '"><thead><tr>' + th + '</tr></thead>' +
+           (trs ? '<tbody>' + trs + '</tbody>' : '') + '</table></div>';
+  }
+
+  /*
+   * Finds tables in `text`; every table is passed through `emit(html)` and the returned
+   * string (a placeholder) takes its place. A table is: a header row, a delimiter row with
+   * the same number of columns, then rows while the lines contain a pipe. Rows are padded /
+   * cut to the header width. A delimiter-like row in the middle of the body is not shown, it
+   * only marks the next row with the "sep" class.
+   */
+  function convertTables(text, emit, inline) {
+    const t = compiled.tables;
+    if (!t || !text.includes('|')) return text;
+    const lines = text.split('\n');
+    const out = [];                  // strings; table placeholders are {t: string}
+    for (let i = 0; i < lines.length;) {
+      const line = lines[i], next = lines[i + 1];
+      if (next !== undefined && line.includes('|') && !isDelimiterRow(line, t) && isDelimiterRow(next, t)) {
+        const head = splitRow(line), delim = splitRow(next);
+        if (head.length === delim.length) {
+          const aligns = delim.map(c => {
+            const l = c.startsWith(':'), r = c.endsWith(':');
+            return l && r ? 'center' : r ? 'right' : l ? 'left' : '';
+          });
+          const rows = [];
+          let j = i + 2, sep = false;
+          while (j < lines.length && lines[j].includes('|')) {
+            const cells = splitRow(lines[j]);
+            if (cells.every(c => t.delimiterCell.test(c))) sep = true;
+            else {
+              while (cells.length < head.length) cells.push('');
+              rows.push({ cells: cells.slice(0, head.length), sep });
+              sep = false;
+            }
+            j++;
+          }
+          while (out.length && typeof out[out.length - 1] === 'string' && !out[out.length - 1].trim()) out.pop();
+          out.push({ t: emit(renderTable(head, aligns, rows, t, inline)) });
+          while (j < lines.length && !lines[j].trim()) j++;
+          i = j;
+          continue;
+        }
+      }
+      out.push(line);
+      i++;
+    }
+    // The placeholder stays on its own line, so line-based rules (headings, lists, ...)
+    // can neither swallow the table nor be swallowed by it
+    return out.map(p => typeof p === 'string' ? p : p.t).join('\n');
+  }
+
   // Applies the "markdown" replacement rules (parser-rules.json) to a piece of plain text
   function markdown(text) {
     if (!compiled) return text;
-    for (const r of compiled.md) text = text.replace(r.re, r.to);
-    return text;
+    const inlineRules = compiled.md.filter(r => r.inline);
+    const apply = (s, rules) => { for (const r of rules) s = s.replace(r.re, r.to); return s; };
+
+    // tables first; their HTML is kept out of the other rules (placeholders) so that
+    // e.g. "5 * 3 | 2 * 4" cannot be turned into italics across two cells
+    const tables = [];
+    text = convertTables(text, html => '\uFFF9' + (tables.push(html) - 1) + '\uFFFA', c => apply(c, inlineRules));
+    text = apply(text, compiled.md);
+    // a table is a block element: the line breaks around it are not needed any more
+    return text.replace(/\n?\uFFF9(\d+)\uFFFA\n?/g, (m, i) => tables[+i]);
   }
 
   // Returns the text with all thinking blocks cut out (used to keep thoughts out of the

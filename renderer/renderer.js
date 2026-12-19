@@ -42,11 +42,12 @@ const parserRulesReady = window.appConfig.getParserRules()
   .catch(e => console.error('[parser-rules] load failed:', e));
 
 let streamDiv=null, files=[];  // files = [{name,data}]
+let generating=false;          // a reply is being generated: Send works as Cancel
+let lastSent=null;             // what was sent last (to put it back into the input on Cancel)
 let codeFiles = []; 
 let maxMsgs=0;
 
-let chatInitialized = false;
-let historyTries = 0;
+let chatInitialized = false;   // the history has been shown (it is shown once per page load)
 
 let ollamaWaitTimer = null;
 
@@ -76,7 +77,8 @@ function detectLanguage(name){
     json:'json', go:'go', rs:'rust',
     c:'c', h:'c', cpp:'cpp', hpp:'cpp',
     cs:'csharp', java:'java', kt:'kotlin',
-    swift:'swift', sh:'bash', bat:'bat'
+    swift:'swift', sh:'bash', bat:'bat',
+    csv:'csv'
   };
   return map[ext] ?? 'text';
 }
@@ -665,33 +667,23 @@ function refreshBar(){
 }
 
 /* config */
-let fontTries = 0;
-function ensureFontConfig() {
-  const sz = getComputedStyle(document.documentElement).getPropertyValue('--chat-font');
-  if (!sz || sz === '0.7rem') { // if it is the default, not the one from the config
-    fontTries++;
-    if (fontTries < 4) setTimeout(window.api.check, 250); // ask for the config once more
-  }
-  renderEmoji(document.getElementById('nav'));
-}
-
-window.api.onCfg(c => {
-  //console.log("try to log:");
+function applyConfig(c) {
   document.documentElement.style.setProperty('--chat-font', c.chat_font || '0.7rem');
   document.documentElement.style.setProperty('--input-font', c.input_font || '0.7rem');
   maxMsgs = c.history_max_messages || 0;
-  ensureFontConfig(); // check after 1 tick
-});
+  renderEmoji(document.getElementById('nav'));
+}
 
-setTimeout(ensureFontConfig, 1000);
-//window.api.check();
-
-//console.log("try to log2:");
+window.api.onCfg(applyConfig);                                   // pushed by main on page load
+window.appConfig.get().then(applyConfig).catch(e => console.error('[config]', e));   // and pulled, whichever is first
+setTimeout(() => renderEmoji(document.getElementById('nav')), 1000);
 
 /* history */
 window.api.onHist(async arr => {
+  if (chatInitialized) return;  // already shown: a repeated check must not draw the history again
+  chatInitialized = true;       // set before the await, so two quick messages cannot both pass
+                                // (also when arr.length === 0: no file existed, that's fine)
   await parserRulesReady;       // parser rules must be loaded before the first render
-  chatInitialized = true;  // <- even if arr.length === 0 (no file existed — that's fine)
   // remove "Initializing…" if present
   if(chat.firstChild && chat.firstChild.className && chat.firstChild.className.includes('system') && chat.firstChild.textContent.includes('Initializing')) {
     chat.removeChild(chat.firstChild);
@@ -704,26 +696,14 @@ window.api.onHist(async arr => {
   },50);
 });
 
-let tryInitLoopTimeout = null;
-function tryInitLoop() {
-  if (!chatInitialized && historyTries < 5) {
-    historyTries++;
-    window.api.check();
-    tryInitLoopTimeout = setTimeout(tryInitLoop, 5000);
-  }
-}
-// Start the loop
-tryInitLoopTimeout = setTimeout(tryInitLoop, 5000);
-// Cancel function
-function cancelInitLoop() {
-  if (tryInitLoopTimeout) {
-    clearTimeout(tryInitLoopTimeout);
-    tryInitLoopTimeout = null;
-  }
+/* send */
+function setSendButton(){
+  sendB.textContent = generating ? 'Cancel' : 'Send';
+  sendB.classList.toggle('cancel', generating);
 }
 
-/* send */
 function send(){
+  if(generating) return;                 // Enter must not send (or cancel) while a reply is coming
   let text = input.value.trim();
   if(!text && !files.length) return;
 
@@ -738,15 +718,43 @@ function send(){
     text = '```startcode\n' + JSON.stringify(codeFiles, null, 2) + '\n```endcode\n\n' + text;
   }
 
-  add(text||'<img>','user'); // the text is added to the chat feed here
+  const userDiv = add(text||'<img>','user'); // the text is added to the chat feed here
+  lastSent = { input: input.value, files: [...files], codeFiles: [...codeFiles], userDiv };
   input.value=''; input.scrollTop=0; input.setSelectionRange(0,0);  // ← cursor to the start
 
   streamDiv=add('','assistant');
+  generating=true; setSendButton();
   window.api.send({ text, images: files.map(f=>f.data), reasoning });
   files=[]; codeFiles=[]; refreshBar();
   if (recognizing) stopRec();
 }
-sendB.onclick=send;
+
+// Cancel: stop the model, remove the last message and the (partial) reply from the chat
+// and put the text and attachments back into the input so nothing has to be retyped.
+async function cancelSend(){
+  if(!generating) return;
+  const stopped = await window.api.cancel();
+  if(!stopped) return;                   // the reply has just finished, onDone takes care of it
+
+  const sent = lastSent;
+  if(streamDiv) streamDiv.remove();
+  if(sent && sent.userDiv) sent.userDiv.remove();
+  streamDiv=null; generating=false; lastSent=null;
+  setSendButton();
+
+  if(sent){
+    const typed = input.value.trim();    // something new may have been typed meanwhile
+    input.value = typed ? sent.input + '\n' + typed : sent.input;
+    files = [...sent.files, ...files];
+    codeFiles = [...sent.codeFiles, ...codeFiles];
+    refreshBar();
+  }
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  updateNavState();
+}
+
+sendB.onclick = () => generating ? cancelSend() : send();
 /* ----- send on Enter ----- */
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) {
@@ -758,7 +766,7 @@ input.addEventListener('keydown', e => {
 
 /* streaming */
 window.api.onChunk(t => {
-  if (streamDiv){
+  if (streamDiv && generating){
     // check whether we're near the bottom (≤ ~40 px)
     const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
 
@@ -770,6 +778,8 @@ window.api.onChunk(t => {
   }
 });
 window.api.onDone(() => {
+  generating=false; lastSent=null; setSendButton();
+  if(!streamDiv) return;
   chat.scrollTop = chat.scrollHeight;
   enhanceCodeBlocks(streamDiv);
   attachBookmark(streamDiv);
@@ -780,8 +790,26 @@ window.api.onDone(() => {
 
 /* attach */
 attachB.onclick=()=>fileSel.click();
-fileSel.onchange=async e=>{
-  for(const f of [...e.target.files]){
+
+// Allowed file types: images + the extensions from config.json -> allowed_file_extensions.
+// The same list is used for the file dialog and for drag & drop.
+let allowedExt = new Set();
+window.appConfig.get().then(c => {
+  const list = (c.allowed_file_extensions || [])
+    .map(x => String(x).trim().toLowerCase())
+    .filter(Boolean)
+    .map(x => x.startsWith('.') ? x : '.' + x);
+  allowedExt = new Set(list);
+  fileSel.accept = ['image/*', ...list].join(',');
+}).catch(e => console.error('[config] allowed_file_extensions:', e));
+
+const isAllowedFile = f => f.type.startsWith('image/') || !allowedExt.size ||   // no list -> no restriction
+  allowedExt.has((/\.[^.]+$/.exec(f.name) || [''])[0].toLowerCase());
+
+async function addFiles(list){
+  const rejected=[];
+  for(const f of list){
+    if(!isAllowedFile(f)){ rejected.push(f.name); continue; }
     if(f.type.startsWith('image/')){
       const data=await new Promise(r=>{
         const fr=new FileReader();
@@ -792,8 +820,41 @@ fileSel.onchange=async e=>{
       await addCodeFile(f);     // new
     }
   }
-  fileSel.value=''; refreshBar();
+  refreshBar();
+  if(rejected.length) add('⚠️ Unsupported file type: '+rejected.join(', '));
+}
+
+fileSel.onchange=async e=>{
+  await addFiles([...e.target.files]);
+  fileSel.value='';
 };
+
+/* ----- drag & drop files onto the input bar (the Files button lights up) ----- */
+const dropZone = document.getElementById('input-bar');
+const dragHasFiles = e => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+const dragOff = () => attachB.classList.remove('drag-over');
+
+// a file dropped anywhere else must not make the window navigate to that file
+window.addEventListener('dragover', e => { if(dragHasFiles(e)) e.preventDefault(); });
+window.addEventListener('drop',     e => { if(dragHasFiles(e)) e.preventDefault(); dragOff(); });
+window.addEventListener('dragend',  dragOff);
+
+dropZone.addEventListener('dragenter', e => {
+  if(!dragHasFiles(e)) return;
+  e.preventDefault(); attachB.classList.add('drag-over');
+});
+dropZone.addEventListener('dragover', e => {
+  if(!dragHasFiles(e)) return;
+  e.preventDefault(); e.dataTransfer.dropEffect='copy'; attachB.classList.add('drag-over');
+});
+dropZone.addEventListener('dragleave', e => {
+  if(!e.relatedTarget || !dropZone.contains(e.relatedTarget)) dragOff();
+});
+dropZone.addEventListener('drop', e => {
+  if(!dragHasFiles(e)) return;
+  e.preventDefault(); dragOff();
+  addFiles([...e.dataTransfer.files]);
+});
 
 async function addCodeFile(file){
   const text = await file.text();
@@ -821,29 +882,46 @@ function stopOWTimer() {
 }
 
 /* misc UI */
-checkB.onclick=()=>{ add('⏳ Checking Ollama…'); window.api.check(); };
-window.api.onError(e=>add('⚠️ '+e));
-// Show "not running, waiting..." and start checking
+/* ----- connection to Ollama -----
+ * The window asks main for the state (ollama:check) once at startup. Checks never overlap,
+ * and only while Ollama is offline they are repeated every 5 s; the repeat stops by itself
+ * as soon as it is ready or the model is wrong.
+ */
+let checking = false, ollamaReady = false, offlineShown = false, manualCheck = false;
+
+async function runCheck(){
+  if(checking) return;          // the previous check is still running
+  checking = true;
+  try { await window.api.check(); }
+  catch(e){ console.error('[check]', e); }
+  finally { checking = false; }
+}
+
+checkB.onclick=()=>{ manualCheck = true; add('⏳ Checking Ollama…'); runCheck(); };
+window.api.onError(e=>{ generating=false; lastSent=null; setSendButton(); add('⚠️ '+e); });
+
+// Offline: say so once (not every 5 s) and keep trying
 window.api.onOff((url) => {
-  //console.log('offline');
-  add('⚠️ Ollama not running' + (url ? ' at ' + url : '') + ', waiting...');
-  if (!ollamaWaitTimer) {
-    ollamaWaitTimer = setInterval(() => {
-      window.api.check(); // calls main.js (prepare), which will try to connect again
-    }, 5000);
+  ollamaReady = false;
+  if (!offlineShown || manualCheck) {
+    add('⚠️ Ollama not running' + (url ? ' at ' + url : '') + ', waiting...');
+    offlineShown = true;
   }
+  manualCheck = false;
+  if (!ollamaWaitTimer) ollamaWaitTimer = setInterval(runCheck, 5000);
 });
-// Once "Ollama ready!" — stop the checks
+
+// Ready: stop the repeats
 window.api.onReady(() => {
   stopOWTimer();
-  add('✅ Ollama ready!');
-  //lock(false);
+  if (!ollamaReady || manualCheck) add('✅ Ollama ready!');
+  ollamaReady = true; offlineShown = false; manualCheck = false;
   input.focus();
 });
 
 window.api.onWrong(() => {
-  cancelInitLoop();
   stopOWTimer();
+  manualCheck = false;
   add('⚠️ Ollama model wrong! Exit, change and start once more...');
 });
 
@@ -854,3 +932,4 @@ window.trayControl?.onCmd(cmd=>{
 });
 
 add('⏳ Initializing…');
+runCheck();                // the one startup check

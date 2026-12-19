@@ -2,6 +2,11 @@
   "ollama_host": "127.0.0.1",
   "ollama_port": 11434,
   "model": "gemma3:12b",
+  "allowed_file_extensions": [
+    ".js", ".ts", ".tsx", ".jsx", ".json", ".html", ".css", ".scss",
+    ".py", ".php", ".rb", ".go", ".rs", ".c", ".cpp", ".h",
+    ".hpp", ".cs", ".java", ".kt", ".swift", ".sh", ".bat", ".csv"
+  ],
   "generate_with_images": true,
   "image_pre_message": "*There is a picture attached to the last message, be sure to look at it*",
   "image_include_messages": 0,

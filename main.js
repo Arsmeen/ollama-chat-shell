@@ -9,6 +9,7 @@ const history = require('./lib/history.js');
 const built = require('./config.json');
 const ext   = path.join(process.cwd(), 'config.json');
 const cfg   = fs.existsSync(ext) ? JSON.parse(fs.readFileSync(ext, 'utf8')) : built;
+cfg.allowed_file_extensions ??= built.allowed_file_extensions;   // an older external config.json may not have it
 configureOllama(cfg);   // server address from ollama_host / ollama_port (defaults: 127.0.0.1:11434)
 
 /* ---------- parser rules (parser-rules.json) ---------- */
@@ -215,7 +216,16 @@ ipcMain.on('tts-state', (_, state) => setTrayFlag('speaking', state === 'playing
 function startTrayBlink() { setTrayFlag('unread', true); }
 function stopTrayBlink()  { setTrayFlag('unread', false); }
 
-async function prepare() {
+// Checks the server and the model, then tells the window (model:ready + chat:history).
+// Called by the window itself (ollama:check): once at startup and then, without overlapping,
+// while Ollama is offline. Concurrent calls share one run, so the history is never sent twice.
+let preparing = null;
+function prepare() {
+  if (!preparing) preparing = doPrepare().finally(() => { preparing = null; });
+  return preparing;
+}
+
+async function doPrepare() {
   if (!(await isServerUp())) { send('ollama:offline', getBaseUrl()); return; }
   let ismodel;
   try {
@@ -235,17 +245,32 @@ async function prepare() {
   }
 }
 
-app.whenReady().then(async () => {
+app.whenReady().then(() => {
   createWindow();
-  // send('app:config', cfg);
-  // console.log(cfg.chat_font,cfg.input_font);
-  await prepare();
+  // No prepare() here: the window asks for it when it has loaded (a push from here
+  // could arrive before the page is ready and get lost, which is what the old retry timers were for).
 });
 
 /* ---------- IPC ---------- */
 ipcMain.handle('ollama:check', prepare);
 
+let currentStream = null;          // the reply that is being generated right now
+
+// Cancel: closes the connection to Ollama (generation stops) and drops the reply:
+// nothing is written to the history. false = nothing to cancel (the reply has just finished).
+ipcMain.handle('chat:cancel', () => {
+  if (!currentStream) return false;
+  const s = currentStream;
+  currentStream = null;
+  s.abort();
+  isGenerating = false;
+  setTrayFlag('writing', false);
+  setTrayFlag('waiting', false);
+  return true;
+});
+
 ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
+  if (currentStream) return 'busy';   // one reply at a time (the UI blocks Send while generating)
   const useGen = cfg.generate_with_images && images?.length;
   const mesInclIfImg = cfg.image_include_messages ?? 0;
   const allCtx = history.loadContext(cfg); // message history (capped by history_max_chars)
@@ -281,6 +306,7 @@ ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
       ? generateStream(cfg.model, prompt, temp, images, reasoning)
       : askStream       (cfg.model, prompt, temp, images, reasoning);
 
+  currentStream = stream;
   let ans = '';
   isGenerating = true;
   setTrayFlag('waiting', true);
@@ -295,6 +321,7 @@ ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
     send('chat:chunk', t);
   });
   stream.once('end', () => {
+    if (currentStream === stream) currentStream = null;
     isGenerating = false;
     setTrayFlag('writing', false);
     setTrayFlag('waiting', false);
@@ -304,6 +331,7 @@ ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
     send('chat:done');
   });
   stream.on('error', e => {
+    if (currentStream === stream) currentStream = null;
     isGenerating = false;
     setTrayFlag('writing', false);
     setTrayFlag('waiting', false);

@@ -111,6 +111,14 @@ body * {font-family:Arial,Helvetica,sans-serif,"Segoe UI Emoji","Apple Color Emo
   background:#007bff;color:white;font-size:0.7rem;
 }
 
+#send.cancel{
+  background:#dc3545;
+}
+
+#attach.drag-over{
+  outline:2px dashed #007bff; outline-offset:1px; background:#d6ecff;
+}
+
 #clear{
   background:#6c757d;
 }
@@ -156,6 +164,15 @@ body * {font-family:Arial,Helvetica,sans-serif,"Segoe UI Emoji","Apple Color Emo
   font-size: 1.0em;
   color: #888;
 }
+/* tables */
+.md-table-wrap { overflow-x:auto; max-width:100%; margin:6px 0; white-space:normal; }
+.md-table { border-collapse:collapse; font-size:inherit; }
+.md-table th, .md-table td { border:1px solid rgba(3,76,124,.3); padding:3px 9px; vertical-align:top; text-align:left; }
+.md-table th { background:rgba(3,76,124,.12); font-weight:bold; }
+.md-table tbody tr:nth-child(even) td { background:rgba(3,76,124,.05); }
+.md-table tr.sep td { border-top:2px solid rgba(3,76,124,.55); }
+.md-table .al-c { text-align:center; }
+.md-table .al-r { text-align:right; }
 hr { border:0; border-top:1px solid currentColor; opacity:.25; margin:6px 0; }
 .md-bullet {
   display: block;
@@ -253,13 +270,7 @@ hr { border:0; border-top:1px solid currentColor; opacity:.25; margin:6px 0; }
       </div>
     </div>
     
-    <input type="file" id="fileSel" multiple hidden accept="image/*,
-          .js,.ts,.tsx,.jsx,.json,
-          .html,.css,.scss,
-          .py,.php,.rb,.go,.rs,
-          .c,.cpp,.h,.hpp,
-          .cs,.java,.kt,.swift,
-          .sh,.bat">
+    <input type="file" id="fileSel" multiple hidden>
     <textarea id="input" rows="2" placeholder="Type a message…"></textarea>
     
     <div class="right-buttons">

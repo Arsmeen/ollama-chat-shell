@@ -79,8 +79,18 @@
     }
   ],
 
+  "tables": {
+    "_comment": "GitHub-style tables: | a | b | header, a |---|---| row, then rows. :--- / :---: / ---: set the alignment. A header row and a delimiter row with the same number of columns are required, the table ends at the first line without a pipe. A second |---|---| row inside the body is not shown, it just draws a thicker line above the next row. The markdown rules marked with inline:true are applied to the text of every cell.",
+    "enabled": true,
+    "delimiterCell": "/^\\s*:?-+:?\\s*$/",
+    "wrapClass": "md-table-wrap",
+    "tableClass": "md-table",
+    "sepRowClass": "sep",
+    "alignClasses": { "left": "al-l", "center": "al-c", "right": "al-r" }
+  },
+
   "markdown": [
-    { "_comment": "Simple 'pattern -> replacement' rules for plain text (code and thought boxes are never touched). Applied top to bottom. Replacement is a normal JS replace string: $1, $2 are capture groups, $& is the whole match. Flags: g is added automatically, use m to make ^ and $ match per line." },
+    { "_comment": "Simple 'pattern -> replacement' rules for plain text (code and thought boxes are never touched). Applied top to bottom (inline:true = the rule is also applied inside table cells). Replacement is a normal JS replace string: $1, $2 are capture groups, $& is the whole match. Flags: g is added automatically, use m to make ^ and $ match per line." },
 
     { "_comment": "Horizontal rule: a line that consists only of --- . Turned into a marker line first, the cleanup rule at the bottom removes the extra line breaks around it.",
       "pattern": "/^---[ \\t]*$/gm", "replace": "<hr>" },
@@ -88,11 +98,11 @@
     { "pattern": "/^### (.*)$/gm", "replace": "<h3>$1</h3>" },
     { "pattern": "/^## (.*)$/gm",  "replace": "<h2>$1</h2>" },
     { "pattern": "/^# (.*)$/gm",   "replace": "<h1>$1</h1>" },
-    { "pattern": "/\\*\\*([\\s\\S]+?)\\*\\*/g", "replace": "<b>$1</b>" },
+    { "inline": true, "pattern": "/\\*\\*([\\s\\S]+?)\\*\\*/g", "replace": "<b>$1</b>" },
     { "pattern": "/^\\* (.+)$/gm", "replace": "<span class=\"md-bullet\">$1</span>" },
-    { "pattern": "/(^|[^`])`([^`\\n\\r]+?)`(?!`)/g", "replace": "$1<span class=\"inline-code\">$2</span>" },
-    { "pattern": "/\\*([^\\n\\r*]+?)\\*/g", "replace": "<i>$1</i>" },
-    { "pattern": "/\\[([^\\]]+)\\]\\(([^\\)]+)\\)/g", "replace": "<a href=\"$2\" target=\"_blank\">$1</a>" },
+    { "inline": true, "pattern": "/(^|[^`])`([^`\\n\\r]+?)`(?!`)/g", "replace": "$1<span class=\"inline-code\">$2</span>" },
+    { "inline": true, "pattern": "/\\*([^\\n\\r*]+?)\\*/g", "replace": "<i>$1</i>" },
+    { "inline": true, "pattern": "/\\[([^\\]]+)\\]\\(([^\\)]+)\\)/g", "replace": "<a href=\"$2\" target=\"_blank\">$1</a>" },
     { "pattern": "/^- (.*)$/gm", "replace": "<li>$1</li>" },
     { "pattern": "/\\n{2,}/g", "replace": "<br><br>" },
 
