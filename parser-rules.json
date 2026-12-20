@@ -95,6 +95,9 @@
     { "_comment": "Horizontal rule: a line that consists only of --- . Turned into a marker line first, the cleanup rule at the bottom removes the extra line breaks around it.",
       "pattern": "/^---[ \\t]*$/gm", "replace": "<hr>" },
 
+    { "_comment": "A rule glued to the text: '---Text' at the start of a line becomes <hr> + 'Text'. The first character after --- must not be a space, a dash, | or : (so ----, tables and '--- text' are left alone). Letters, digits, any language.",
+      "pattern": "/^---(?=[^\\s\\-|:])/gm", "replace": "<hr>" },
+
     { "pattern": "/^### (.*)$/gm", "replace": "<h3>$1</h3>" },
     { "pattern": "/^## (.*)$/gm",  "replace": "<h2>$1</h2>" },
     { "pattern": "/^# (.*)$/gm",   "replace": "<h1>$1</h1>" },
