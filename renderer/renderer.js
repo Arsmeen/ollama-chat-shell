@@ -762,13 +762,10 @@ function send(){
   if (recognizing) stopRec();
 }
 
-// Cancel: stop the model, remove the last message and the (partial) reply from the chat
-// and put the text and attachments back into the input so nothing has to be retyped.
-async function cancelSend(){
-  if(!generating) return;
-  const stopped = await window.api.cancel();
-  if(!stopped) return;                   // the reply has just finished, onDone takes care of it
-
+// Takes the last sent message (and the partial reply) out of the chat and puts the text
+// and the attachments back into the input, so nothing has to be retyped.
+// Used after Cancel and after a failed request.
+function rollbackLastSend(){
   const sent = lastSent;
   if(streamDiv) streamDiv.remove();
   if(sent && sent.userDiv) sent.userDiv.remove();
@@ -785,6 +782,14 @@ async function cancelSend(){
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
   updateNavState();
+}
+
+// Cancel: stop the model, then roll the message back
+async function cancelSend(){
+  if(!generating) return;
+  const stopped = await window.api.cancel();
+  if(!stopped) return;                   // the reply has just finished, onDone takes care of it
+  rollbackLastSend();
 }
 
 sendB.onclick = () => generating ? cancelSend() : send();
@@ -931,7 +936,13 @@ async function runCheck(){
 }
 
 checkB.onclick=()=>{ manualCheck = true; add('⏳ Checking Ollama…'); runCheck(); };
-window.api.onError(e=>{ generating=false; lastSent=null; setSendButton(); add('⚠️ '+e); });
+// A failed request: the message goes back to the input (as after Cancel),
+// the error text stays in the chat. It is not saved to the history.
+window.api.onError(e=>{
+  if(generating) rollbackLastSend();
+  else { generating=false; lastSent=null; setSendButton(); }
+  add('⚠️ '+e);
+});
 
 // Offline: say so once (not every 5 s) and keep trying
 window.api.onOff((url) => {
@@ -1102,4 +1113,24 @@ document.addEventListener('keydown', e => {
   if((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f'){ e.preventDefault(); openSearch(); }
   else if(e.key === 'F3' && !searchBar.hidden){ e.preventDefault(); stepSearch(e.shiftKey ? -1 : 1); }
   else if(e.key === 'Escape' && !searchBar.hidden){ e.preventDefault(); closeSearch(); }
+});
+
+/* ---------- button: to the start of the message that is on screen ---------- */
+// The message that takes most of the view is meant. If its start is already at the top
+// of the view, the button goes to the start of the previous message.
+document.getElementById('msgStart').addEventListener('click', () => {
+  const msgs = [...chat.querySelectorAll('.msg')];
+  if(!msgs.length) return;
+  const box = chat.getBoundingClientRect();
+
+  let best = -1, bestVisible = -1;
+  msgs.forEach((m, i) => {
+    const r = m.getBoundingClientRect();
+    const visible = Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top);
+    if(visible > bestVisible){ bestVisible = visible; best = i; }
+  });
+
+  const atStart = Math.abs(msgs[best].getBoundingClientRect().top - box.top) <= 6;
+  const target = (atStart && best > 0) ? msgs[best - 1] : msgs[best];
+  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });

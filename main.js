@@ -152,7 +152,11 @@ function createWindow() {
     //console.log('[main] app:config sent after did-finish-load');
   });
 
-  win.on('show', stopTrayBlink);
+  win.on('show', () => {                          // the user opened the chat from the tray
+    isWindowHidden = false;
+    stopTrayBlink();
+    setTrayFlag('error', false);
+  });
 }
 
 // ─── IPC helpers ───────────────────────────────────────────────────────
@@ -162,10 +166,11 @@ function sendCmd(cmd){ BrowserWindow.getAllWindows()
 /* ---------- tray icon state ----------
  * One timer, one place that decides which icon is shown. While at least one flag is set
  * the tray icon alternates between the normal icon and the icon of the flag with the
- * highest priority (writing > waiting > unread > speaking).
+ * highest priority (error > writing > waiting > unread > speaking).
+ * The error icon does not blink: it stays until the window is shown again.
  */
 const TRAY_BLINK_MS = 600;
-const trayFlags = { waiting: false, writing: false, unread: false, speaking: false };
+const trayFlags = { error: false, waiting: false, writing: false, unread: false, speaking: false };
 let trayTimer = null;
 let trayPhase = false;     // true = overlay icon is shown, false = normal icon
 let trayLastOverlay = null;
@@ -180,6 +185,14 @@ function trayOverlayIcon() {
 
 function refreshTray() {
   if (!tray) return;
+  if (trayFlags.error) {                          // a request failed while the window was hidden:
+    clearInterval(trayTimer);                     // steady red "!" (no blinking) until the window is shown
+    trayTimer = null;
+    trayPhase = false;
+    trayLastOverlay = null;
+    tray.setImage(trayIconBlink);
+    return;
+  }
   const icon = trayOverlayIcon();
   if (!icon) {                                    // nothing to signal
     clearInterval(trayTimer);
@@ -335,6 +348,7 @@ ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
     isGenerating = false;
     setTrayFlag('writing', false);
     setTrayFlag('waiting', false);
+    if (isWindowHidden) setTrayFlag('error', true);   // nobody is looking at the chat: show it in the tray
     send('chat:error', e.toString());
   });
   return null;
