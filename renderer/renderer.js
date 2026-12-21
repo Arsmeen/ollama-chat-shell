@@ -518,6 +518,31 @@ function simpleMarkdownToHtml(md) {
   return md;
 }
 
+/* ---------- code frame navigation (▲ ▼ in the frame header) ---------- */
+// An arrow that leads nowhere (first frame has no ▲, last frame has no ▼) is hidden.
+function updateCodeNav(root){
+  const boxes = [...root.querySelectorAll('.code-box')];
+  boxes.forEach((b, i) => {
+    const up = b.querySelector('.code-nav-btn[data-dir="-1"]');
+    const dn = b.querySelector('.code-nav-btn[data-dir="1"]');
+    if(up) up.classList.toggle('nav-off', i === 0);
+    if(dn) dn.classList.toggle('nav-off', i === boxes.length - 1);
+  });
+}
+
+// one delegated handler for all messages: scroll to the previous / next frame of the same message
+chat.addEventListener('click', e => {
+  const btn = e.target.closest('.code-nav-btn');
+  if(!btn) return;
+  const box   = btn.closest('.code-box');
+  const boxes = [...box.closest('.msg').querySelectorAll('.code-box')];
+  const target = boxes[boxes.indexOf(box) + Number(btn.dataset.dir)];
+  if(!target) return;
+  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  target.classList.remove('nav-flash'); void target.offsetWidth;   // restart the animation
+  target.classList.add('nav-flash');
+});
+
 function enhanceCodeBlocks(root){
   // Parsing is done by renderer/parser.js using the rules from parser-rules.json.
   // The input is the same text as before (innerHTML); preprocessing (&lt; -> < etc.)
@@ -543,7 +568,14 @@ function enhanceCodeBlocks(root){
 
       const header = document.createElement('div');
       header.className = 'code-header';
-      header.innerHTML = `<span>${p.lang}</span><button>copy</button>`;
+      header.innerHTML =
+        `<div class="code-left">` +
+          `<span class="code-nav">` +
+            `<button class="code-nav-btn" data-dir="-1" title="Previous code block">▲</button>` +
+            `<button class="code-nav-btn" data-dir="1" title="Next code block">▼</button>` +
+          `</span>` +
+          `<span>${p.lang}</span>` +
+        `</div><button>copy</button>`;
 
       const pre  = document.createElement('pre');
       const code = document.createElement('code');
@@ -571,6 +603,7 @@ function enhanceCodeBlocks(root){
     }
   }
   root.innerHTML = simpleMarkdownToHtml(root.innerHTML);
+  updateCodeNav(root);
   if (!root._copyDelegated) {
     root.addEventListener('click', function(e){
       if(e.target.tagName === 'BUTTON' && e.target.textContent === 'copy'){
@@ -933,3 +966,140 @@ window.trayControl?.onCmd(cmd=>{
 
 add('⏳ Initializing…');
 runCheck();                // the one startup check
+
+/* ---------- search in the chat (Ctrl+F) ----------
+ * Matches are found in the text of the messages (also across inline formatting such as
+ * **bold**) and marked with the CSS Custom Highlight API, so the DOM is not touched.
+ * Enter / Shift+Enter or the arrows jump to the next / previous match, Esc closes.
+ */
+const searchBar   = document.getElementById('searchbar');
+const searchInput = document.getElementById('searchInput');
+const searchCount = document.getElementById('searchCount');
+let sMatches = [], sIndex = -1;
+
+const hasHighlights = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined';
+
+function foldCase(str){            // toLowerCase that never changes the length of the text
+  let out = '';
+  for(const ch of str){ const l = ch.toLowerCase(); out += l.length === ch.length ? l : ch; }
+  return out;
+}
+
+function findMatches(query){
+  const result = [];
+  const q = foldCase(query);
+  if(!q) return result;
+
+  for(const msg of chat.querySelectorAll('.msg')){
+    const nodes = [];                       // text nodes of the message and where they start
+    let full = '';
+    const walker = document.createTreeWalker(msg, NodeFilter.SHOW_TEXT, {
+      acceptNode: n => n.parentElement && !n.parentElement.closest('button, .char-count, .copy-hint')
+        ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
+    });
+    for(let n; (n = walker.nextNode());){ nodes.push({ node: n, start: full.length }); full += n.nodeValue; }
+    if(!full) continue;
+
+    const hay = foldCase(full);
+    let k = 0, from = 0;
+    for(let i; (i = hay.indexOf(q, from)) !== -1; from = i + q.length){
+      const end = i + q.length;
+      while(k < nodes.length - 1 && nodes[k + 1].start <= i) k++;        // node that holds the start
+      let e = k;
+      while(e < nodes.length - 1 && nodes[e + 1].start < end) e++;       // node that holds the end
+      const r = document.createRange();
+      r.setStart(nodes[k].node, i - nodes[k].start);
+      r.setEnd(nodes[e].node, end - nodes[e].start);
+      result.push(r);
+    }
+  }
+  return result;
+}
+
+function paintHighlights(){
+  if(!hasHighlights) return;
+  CSS.highlights.delete('search-all');
+  CSS.highlights.delete('search-current');
+  if(!sMatches.length) return;
+  CSS.highlights.set('search-all', new Highlight(...sMatches));
+  if(sIndex >= 0) CSS.highlights.set('search-current', new Highlight(sMatches[sIndex]));
+}
+
+function updateSearchCount(){
+  const has = searchInput.value !== '';
+  searchCount.textContent = !has ? '' : sMatches.length ? `${sIndex + 1}/${sMatches.length}` : '0/0';
+  searchInput.classList.toggle('no-match', has && !sMatches.length);
+}
+
+function showMatch(i){
+  if(!sMatches.length) return;
+  sIndex = (i + sMatches.length) % sMatches.length;
+  const r = sMatches[sIndex];
+  const el = r.startContainer.parentElement;
+
+  const hidden = el.closest('.thought-box.collapsed');   // the match is inside collapsed thoughts: open them
+  if(hidden) hidden.classList.remove('collapsed');
+
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest' });   // nested scrollers (wide code, tables)
+  const rect = r.getBoundingClientRect(), box = chat.getBoundingClientRect();
+  chat.scrollTop += rect.top - box.top - (chat.clientHeight - rect.height) / 2;   // put it in the middle
+
+  paintHighlights();
+  updateSearchCount();
+}
+
+// first match that is on screen or below it (the last one if there is none)
+function firstMatchFromView(){
+  const top = chat.getBoundingClientRect().top;
+  const i = sMatches.findIndex(r => { const b = r.getBoundingClientRect(); return b.height && b.bottom > top; });
+  return i === -1 ? sMatches.length - 1 : i;
+}
+
+function runSearch(){
+  sMatches = findMatches(searchInput.value);
+  sIndex = -1;
+  if(sMatches.length) showMatch(firstMatchFromView());
+  else { paintHighlights(); updateSearchCount(); }
+}
+
+function stepSearch(dir){
+  if(!searchInput.value) return;
+  // the chat has changed since the last search (new reply, messages removed): search again
+  if(sMatches.some(r => !r.startContainer.isConnected)){
+    const was = sIndex;
+    sMatches = findMatches(searchInput.value);
+    sIndex = Math.min(was, sMatches.length - 1);
+  }
+  if(!sMatches.length){ updateSearchCount(); return; }
+  showMatch(sIndex + dir);
+}
+
+function openSearch(){
+  const sel = String(window.getSelection()).trim();
+  if(sel && !sel.includes('\n')) searchInput.value = sel;
+  searchBar.hidden = false;
+  searchInput.focus();
+  searchInput.select();
+  if(searchInput.value) runSearch();
+}
+
+function closeSearch(){
+  searchBar.hidden = true;
+  sMatches = []; sIndex = -1;
+  paintHighlights();
+  input.focus();
+}
+
+searchInput.addEventListener('input', runSearch);
+searchInput.addEventListener('keydown', e => {
+  if(e.key === 'Enter'){ e.preventDefault(); stepSearch(e.shiftKey ? -1 : 1); }
+});
+document.getElementById('searchNext').onclick  = () => stepSearch(1);
+document.getElementById('searchPrev').onclick  = () => stepSearch(-1);
+document.getElementById('searchClose').onclick = closeSearch;
+
+document.addEventListener('keydown', e => {
+  if((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f'){ e.preventDefault(); openSearch(); }
+  else if(e.key === 'F3' && !searchBar.hidden){ e.preventDefault(); stepSearch(e.shiftKey ? -1 : 1); }
+  else if(e.key === 'Escape' && !searchBar.hidden){ e.preventDefault(); closeSearch(); }
+});

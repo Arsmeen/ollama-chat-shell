@@ -48,6 +48,11 @@ After build is complete, look for the .exe installer and/or the standalone archi
 
 ---
 
+## Search and code navigation
+
+- **Ctrl+F** opens the search bar above the chat. It searches all messages (also inside collapsed thoughts and code), highlights every match and scrolls to the current one. Enter / F3 = next, Shift+Enter / Shift+F3 = previous, Esc = close. Selected text is used as the query.
+- Every code frame has **▲ ▼** arrows on the left of its header that scroll to the previous / next code frame of the same message. An arrow that leads nowhere is hidden.
+
 ## Attachments
 
 Which files can be attached (with the Files button or by dragging them onto the input bar) is set in config.json -> `allowed_file_extensions` (a list like `[".js", ".py", ".csv"]`; images are always allowed). Add an extension there and it works for both the file dialog and drag & drop.
