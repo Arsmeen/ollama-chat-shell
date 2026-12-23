@@ -1,6 +1,7 @@
 {
   "ollama_host": "127.0.0.1",
   "ollama_port": 11434,
+  "ollama_timeout_sec": 0,
   "model": "gemma3:12b",
   "allowed_file_extensions": [
     ".js", ".ts", ".tsx", ".jsx", ".json", ".html", ".css", ".scss",
@@ -15,6 +16,7 @@
   "start_prompt": "Hello! How are you?",
   "history_max_file_kb": 1500,
   "history_max_chars": 300000,
+  "history_max_hold": 50000,
   "history_include_thoughts": false,
   "history_dir": "./chat_history",
   "history_max_messages": 30,

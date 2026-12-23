@@ -349,7 +349,9 @@ ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
     setTrayFlag('writing', false);
     setTrayFlag('waiting', false);
     if (isWindowHidden) setTrayFlag('error', true);   // nobody is looking at the chat: show it in the tray
-    send('chat:error', e.toString());
+    const info = `${e.message} [prompt: ${prompt.length.toLocaleString('en')} chars]`;
+    console.error('[chat] request failed:', info, e.stack || '');
+    send('chat:error', info);
   });
   return null;
 });

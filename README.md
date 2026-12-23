@@ -48,6 +48,12 @@ After build is complete, look for the .exe installer and/or the standalone archi
 
 ---
 
+## Context limit and reserve
+
+The history that is sent to the model with every request is limited by `history_max_chars` (in characters). Messages are cut off **whole** (a pair "your message + the reply"), starting with the oldest one.
+
+`history_max_hold` (default `0` = off) makes the beginning of the context stay the same for many requests in a row. Ollama does not have to process again the part of the prompt that is identical to the previous request, so replies start much sooner when the history is long. When the context grows over `history_max_chars`, the oldest messages are cut off until only `history_max_chars - history_max_hold` characters are left; the new messages are then added at the end and nothing is cut until the limit is reached again. A good value is about a quarter to a third of `history_max_chars`. The console shows after every request whether the beginning of the context was "unchanged" or "moved".
+
 ## Search and code navigation
 
 - **Ctrl+F** opens the search bar above the chat. It searches all messages (also inside collapsed thoughts and code), highlights every match and scrolls to the current one. Enter / F3 = next, Shift+Enter / Shift+F3 = previous, Esc = close. Selected text is used as the query.
@@ -67,6 +73,8 @@ By default the app talks to a local Ollama (`127.0.0.1:11434`). To use a server 
 ```
 
 `ollama_host` also accepts `host:port`, or a full URL such as `https://ollama.example.com` (for a server behind a reverse proxy; the port is then taken from the URL unless `ollama_port` is set). If both options are missing or invalid, `127.0.0.1:11434` is used. The app uses only the HTTP API (also to check for and download the model), so the `ollama` command line tool is not needed on the machine where the chat runs. On the server side Ollama must listen on the network (`OLLAMA_HOST=0.0.0.0`) and the port must be open in the firewall.
+
+`ollama_timeout_sec` (default `0` = no limit) is the longest time to wait for the first token and between tokens. It matters for very long prompts: Ollama may need several minutes to process them, and without this setting Node's built-in 5 minute limit would abort the request. A running request can always be stopped with the Cancel button.
 
 ## Parser rules (parser-rules.json)
 
