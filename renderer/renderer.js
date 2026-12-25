@@ -755,6 +755,7 @@ function send(){
   lastSent = { input: input.value, files: [...files], codeFiles: [...codeFiles], userDiv };
   input.value=''; input.scrollTop=0; input.setSelectionRange(0,0);  // ← cursor to the start
 
+  if(!document.body.classList.contains('pinned')) setNavOpen(false);
   streamDiv=add('','assistant');
   generating=true; setSendButton();
   window.api.send({ text, images: files.map(f=>f.data), reasoning });
@@ -1133,4 +1134,100 @@ document.getElementById('msgStart').addEventListener('click', () => {
   const atStart = Math.abs(msgs[best].getBoundingClientRect().top - box.top) <= 6;
   const target = (atStart && best > 0) ? msgs[best - 1] : msgs[best];
   target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+/* ---------- side panel: hidden behind the edge, pinned from the View menu ---------- */
+const navPanel = document.getElementById('nav'), navToggle = document.getElementById('navToggle');
+function setNavOpen(open){
+  navPanel.classList.toggle('open', open);
+  navToggle.classList.toggle('open', open);
+  navToggle.title = open ? 'Hide panel' : 'Click: start of message. Hold: open panel';
+}
+function setPinned(v){ document.body.classList.toggle('pinned', v); setNavOpen(v); }
+
+let holdTimer = null;      // runs while a press may still turn out to be a short click
+navToggle.addEventListener('pointerdown', e => {
+  if(e.button !== 0) return;
+  if(navPanel.classList.contains('open')) return setNavOpen(false);
+  holdTimer = setTimeout(() => { holdTimer = null; setNavOpen(true); }, 350);
+});
+navToggle.addEventListener('pointerup', () => {
+  if(!holdTimer) return;
+  clearTimeout(holdTimer); holdTimer = null;
+  document.getElementById('msgStart').click();
+});
+navToggle.addEventListener('pointerleave', () => { clearTimeout(holdTimer); holdTimer = null; });
+navToggle.addEventListener('click', e => { if(e.detail === 0) setNavOpen(!navPanel.classList.contains('open')); });  // keyboard
+
+/* ---------- menu commands, colors, notices ---------- */
+function applyTheme(t){
+  for(const [k,v] of Object.entries(t.colors)) document.documentElement.style.setProperty('--'+k, v);
+  document.documentElement.style.colorScheme = t.dark ? 'dark' : 'light';
+}
+window.api.uiGet().then(u => { applyTheme(u.theme); setPinned(u.pinPanel); });
+window.api.onTheme(t => {
+  flushColors();
+  applyTheme(t);
+  if(t.theme !== 'custom') colorEditor.hidden = true;     // a preset was chosen in the menu
+  else if(!colorEditor.hidden) fillEditor(t);
+});
+
+/* ---------- color editor: live preview, saved to theme.json automatically ---------- */
+const COLOR_NAMES = {
+  bg:'Background', text:'Text', 'user-bg':'My message', 'user-text':'My text', 'user-border':'My border',
+  'ai-bg':'Reply', 'ai-text':'Reply text', 'ai-border':'Reply border',
+  'thought-bg':'Thoughts', 'thought-head':'Thoughts header',
+  'code-bg':'Code', 'code-head':'Code header', 'code-text':'Code text',
+  'sys-bg':'Notice', 'sys-text':'Notice text',
+  panel:'Buttons', border:'Lines', input:'Input field', accent:'Send button'
+};
+const colorEditor = document.getElementById('colorEditor');
+const colorBase = document.getElementById('colorBase');
+let pendingColors = {}, saveTimer = null;
+
+function flushColors(){
+  clearTimeout(saveTimer);
+  if(Object.keys(pendingColors).length) window.api.saveColors(pendingColors);
+  pendingColors = {};
+}
+// <input type="color"> accepts only #rrggbb; theme.json may contain #fff or "white"
+function toHex(value){
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.fillStyle = value;
+  return ctx.fillStyle;
+}
+function fillEditor(t){
+  colorBase.value = t.base;
+  const list = document.getElementById('colorList');
+  list.textContent = t.broken ? 'theme.json has an error: changes will not be saved. ' : '';
+  for(const [key, name] of Object.entries(COLOR_NAMES)){
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'color'; box.value = toHex(t.colors[key]);
+    box.oninput = () => {
+      document.documentElement.style.setProperty('--'+key, box.value);
+      pendingColors[key] = box.value;
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(flushColors, 300);
+    };
+    label.append(name, box);
+    list.appendChild(label);
+  }
+}
+window.api.onEditor(t => { applyTheme(t); fillEditor(t); colorEditor.hidden = false; });
+document.getElementById('colorClose').onclick = () => { flushColors(); colorEditor.hidden = true; };
+document.getElementById('colorReset').onclick = async () => {
+  if(!confirm('Replace your custom colors with the selected theme?')) return;
+  clearTimeout(saveTimer); pendingColors = {};
+  const t = await window.api.resetColors(colorBase.value);
+  applyTheme(t); fillEditor(t);
+};
+window.addEventListener('beforeunload', flushColors);
+window.api.onPin(setPinned);
+window.api.onSearch(openSearch);
+window.api.onNotice(async text => {
+  await parserRulesReady;                 // the history is drawn first
+  const d = add('', 'system');
+  d.textContent = text;
+  chat.scrollTop = chat.scrollHeight;
 });

@@ -8,6 +8,15 @@
 
   "trimTextEdges": true,
 
+  "stream": {
+    "_comment": "How packets from the server become text. Paths are dot separated, the first non-empty one wins. thoughtFlags, e.g. [{\"path\": \"message.is_thought\", \"equals\": true}]: when a packet matches, its text counts as thoughts. thoughtOpen/thoughtClose must be matched by one of the rules in \"thoughts\" below.",
+    "thoughtPaths": ["choices.0.delta.reasoning", "choices.0.delta.reasoning_content", "message.thinking", "thinking"],
+    "textPaths": ["choices.0.delta.content", "message.content", "response"],
+    "thoughtFlags": [],
+    "thoughtOpen": "```thoughts\n",
+    "thoughtClose": "\nendthouts```\n"
+  },
+
   "preprocess": [
     { "pattern": "/\\\\u003c/g", "replace": "<" },
     { "pattern": "/\\\\u003e/g", "replace": ">" },

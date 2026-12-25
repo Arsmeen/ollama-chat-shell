@@ -76,6 +76,28 @@ By default the app talks to a local Ollama (`127.0.0.1:11434`). To use a server 
 
 `ollama_timeout_sec` (default `0` = no limit) is the longest time to wait for the first token and between tokens. It matters for very long prompts: Ollama may need several minutes to process them, and without this setting Node's built-in 5 minute limit would abort the request. A running request can always be stopped with the Cancel button.
 
+While a reply is awaited, the app pings Ollama (`/api/version`) every `ollama_ping_sec` seconds (default `10`, `0` = off). If `ollama_ping_fails` pings in a row (default `3`) get no answer, the server is frozen or unreachable and the request is stopped with the message "Ollama process halted or closed" instead of waiting forever. A server that is merely busy with a long prompt still answers pings, so slow replies are not affected. (A killed Ollama process is noticed at once without any ping: the operating system closes the connection.)
+
+## Thoughts: levels and packet log
+
+`thought_levels` sets what the **ThoughtLv 0 / 1 / 2** list sends to Ollama (the `think` parameter). `null` = send nothing, the model uses its default. Which values work depends on the model; if the model rejects the parameter, the request is repeated without it.
+
+Ollama sends thoughts in a field of their own (`reasoning` / `thinking`). The field names and the marks put around the thoughts are set in *parser-rules.json* -> `stream`.
+
+`"log_packets": true` writes every packet received from the server to `log_dir`, one `.jsonl` file (one JSON object per line) per request; only the newest `log_max_files` files are kept. The prompt and images are not written, but the replies of the model are, so treat the folder as private.
+
+## Model memory (keep_alive)
+
+`keep_alive` is how long Ollama keeps the model loaded after a request: `"30m"`, `"2h"`, a number of seconds, `-1` = until Ollama stops, `0` = unload at once. `null` or no option = the server's own setting (`OLLAMA_KEEP_ALIVE`, 5 minutes by default). Another program using the same model can change this time with its own requests.
+
+## System prompt from files
+
+`system_prompt` is a string or a list: `["Your role is an assistant", "file:personality.md", "formatting.txt"]`. Files are plain text, looked up next to config.json (or by full path), joined in the list order. The chat shows which files were read.
+
+## Side panel and colors
+
+The panel is hidden: a short click on the small arrow scrolls to the start of the message, holding it opens the panel. **View -> Always show side panel** pins it. **Find** opens the search. **Colors -> Customize colors…** opens a live editor of the *Custom* theme (saved automatically, can be reset to any preset). **Colors** also switches themes; the palettes are kept in `theme.json` and can be edited (then **Colors -> Apply colors file**).
+
 ## Parser rules (parser-rules.json)
 
 How a model reply is split into text / code / "Thoughts" blocks is described in **parser-rules.json** and implemented by `renderer/parser.js` (single left-to-right pass: once a thinking block is open, only its closing token is searched for, so fences, tags or the word `endthouts` inside the thoughts cannot break parsing).

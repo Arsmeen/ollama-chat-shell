@@ -1,8 +1,8 @@
-const { app, BrowserWindow, ipcMain, Tray, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, shell } = require('electron');
 const path = require('path');
 const fs   = require('fs');
 
-const { configure: configureOllama, getBaseUrl, isServerUp, ensureModel, askStream, generateStream } = require('./lib/ollama.js');
+const { configure: configureOllama, configureRules, getBaseUrl, isServerUp, ensureModel, askStream, generateStream } = require('./lib/ollama.js');
 const history = require('./lib/history.js');
 
 /* ---------- config ---------- */
@@ -10,6 +10,18 @@ const built = require('./config.json');
 const ext   = path.join(process.cwd(), 'config.json');
 const cfg   = fs.existsSync(ext) ? JSON.parse(fs.readFileSync(ext, 'utf8')) : built;
 cfg.allowed_file_extensions ??= built.allowed_file_extensions;   // an older external config.json may not have it
+const systemPrompt = require('./lib/system-prompt.js');
+const theme = require('./lib/theme.js');
+const loadPrompt = () => systemPrompt.load(cfg.system_prompt, [process.cwd(), __dirname]);
+let prompt0 = loadPrompt();
+
+// state of the View menu, kept between starts
+const uiFile = path.join(process.cwd(), 'ui-state.json');
+let pinPanel = false;
+try { pinPanel = !!JSON.parse(fs.readFileSync(uiFile, 'utf8')).pinPanel; } catch {}
+ipcMain.handle('ui:get', () => ({ pinPanel, theme: theme.current() }));
+ipcMain.handle('theme:custom', (_e, colors) => { theme.saveCustom(colors); buildMenu(); });
+ipcMain.handle('theme:reset', (_e, base) => { theme.reset(base); buildMenu(); return theme.current(); });
 configureOllama(cfg);   // server address from ollama_host / ollama_port (defaults: 127.0.0.1:11434)
 
 /* ---------- parser rules (parser-rules.json) ---------- */
@@ -28,6 +40,7 @@ function loadParserRules() {
 }
 const parserRules = loadParserRules();
 require('./renderer/parser.js').configure(parserRules);   // main process uses it to cut thoughts out of the context
+configureRules(parserRules);                                  // parser-rules.json -> "stream"
 ipcMain.handle('cfg:parser', () => parserRules);
 
 ipcMain.handle('cfg:get', () => {
@@ -51,6 +64,9 @@ function buildMenu(){
   const template = [{
   label:'View',
   submenu:[
+    {label:'Always show side panel', type:'checkbox', checked:pinPanel,
+     click(item){ pinPanel=item.checked; fs.writeFileSync(uiFile, JSON.stringify({pinPanel})); broadcast('ui:pin',pinPanel); }},
+    {type:'separator'},
     {role:'reload'},
     {role:'forcereload'},
     {role:'toggledevtools', accelerator:'Ctrl+Shift+I'}  // ← hotkey is back
@@ -66,14 +82,28 @@ function buildMenu(){
       {label:'ElevenLabs', type:'radio', enabled:haveEL,
        checked:curProvider==='ElevenLabs',
        click(){curProvider='ElevenLabs'; broadcast('tts-provider',curProvider);} },
-    ]
-  },{
-    label:'Volume',
-    submenu:[...Array(10).keys()].map(i=>{
+      {type:'separator'},
+      {label:'Volume', submenu:[...Array(10).keys()].map(i=>{
       const v=(i+1)*10;
       return {label:v+'%', type:'radio', checked:curVolume===v,
         click(){ curVolume=v; broadcast('tts-volume',v);} };
-    })
+      })}
+    ]
+  },{
+    label:'Find',
+    submenu:[{label:'Search in chat', accelerator:'CmdOrCtrl+F', registerAccelerator:false,
+      click(){ broadcast('ui:search'); }}]
+  },{
+    label:'Colors',
+    submenu:[
+      ...[['light','Current (light)'],['dark','Dark'],['beige','Beige'],['custom','Custom']].map(([id,label])=>({
+        label, type:'radio', checked:theme.load().theme===id, enabled:!!theme.load().themes[id],
+        click(){ theme.save(id); broadcast('ui:theme',theme.current()); } })),
+      {label:'Customize colors…', click(){ theme.startCustom(); buildMenu(); broadcast('ui:editor',theme.current()); }},
+      {type:'separator'},
+      {label:'Edit colors file', click(){ theme.save(); shell.openPath(theme.file()); }},
+      {label:'Apply colors file', click(){ broadcast('ui:theme',theme.current()); buildMenu(); }}
+    ]
   }];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -251,6 +281,8 @@ async function doPrepare() {
   if(ismodel) {
     send('model:ready');
     send('chat:history', history.loadDayEntries(cfg));
+    prompt0 = loadPrompt();                       // View -> Reload picks up edited prompt files
+    if (prompt0.notice) send('chat:notice', prompt0.notice);
     //console.log('a');
   } else {
     send('model:wrong');
@@ -310,7 +342,7 @@ ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
       msgText = `${msgText}`;
     }
   }
-  const prompt = `${cfg.system_prompt}\n\n${ctx}\n\nUser: ${msgText}\nAssistant:`;
+  const prompt = `${prompt0.text}\n\n${ctx}\n\nUser: ${msgText}\nAssistant:`;
   const temp   = cfg.temperature ?? 0.7;
 
   //console.log("Promt: ",prompt);
