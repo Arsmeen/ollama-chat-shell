@@ -4,8 +4,9 @@
   "ollama_timeout_sec": 0,
   "ollama_ping_sec": 10,
   "ollama_ping_fails": 3,
-  "model": "gemma3:12b",
+  "model": "gemma4:26b",
   "keep_alive": "30m",
+  "num_ctx": null,
   "thought_levels": ["none", null, "high"],
   "log_packets": false,
   "log_dir": "./packet_logs",
@@ -13,10 +14,11 @@
   "allowed_file_extensions": [
     ".js", ".ts", ".tsx", ".jsx", ".json", ".html", ".css", ".scss",
     ".py", ".php", ".rb", ".go", ".rs", ".c", ".cpp", ".h",
-    ".hpp", ".cs", ".java", ".kt", ".swift", ".sh", ".bat", ".csv"
+    ".hpp", ".cs", ".java", ".kt", ".swift", ".sh", ".bat", ".csv",
+	".htaccess"
   ],
-  "generate_with_images": true,
-  "image_pre_message": "*There is a picture attached to the last message, be sure to look at it*",
+  "generate_with_images": false,
+  "image_pre_message": "",
   "image_include_messages": 0,
   "temperature": 0.7,
   "system_prompt": "You are a friendly conversationalist, ready to support any topic.",

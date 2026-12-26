@@ -1164,7 +1164,7 @@ function applyTheme(t){
   for(const [k,v] of Object.entries(t.colors)) document.documentElement.style.setProperty('--'+k, v);
   document.documentElement.style.colorScheme = t.dark ? 'dark' : 'light';
 }
-window.api.uiGet().then(u => { applyTheme(u.theme); setPinned(u.pinPanel); });
+window.api.uiGet().then(u => { applyTheme(u.theme); setPinned(u.pinPanel); setBlur(u.blurPictures); });
 window.api.onTheme(t => {
   flushColors();
   applyTheme(t);
@@ -1225,6 +1225,93 @@ document.getElementById('colorReset').onclick = async () => {
 window.addEventListener('beforeunload', flushColors);
 window.api.onPin(setPinned);
 window.api.onSearch(openSearch);
+
+/* ---------- generated pictures: "🖼 address" lines become thumbnails ---------- */
+const shownPictures = new Set(), bigPictures = new Set();     // survive the redraws of a streamed reply
+function setBlur(on){
+  shownPictures.clear();
+  chat.querySelectorAll('.gen-img').forEach(i => i.classList.remove('shown'));
+  document.body.classList.toggle('blur', !!on);
+}
+window.api.onBlur(setBlur);
+
+const pictureData = new Map();             // address -> promise of a data: URL
+function loadPicture(url){
+  if(!pictureData.has(url)){
+    const p = window.api.getPicture(url);
+    p.catch(() => pictureData.delete(url));  // try again on the next redraw
+    pictureData.set(url, p);
+  }
+  return pictureData.get(url);
+}
+const pictureName = url => url.startsWith('chat-image:')
+  ? decodeURIComponent(url.slice(11)) : new URL(url).searchParams.get('filename') || 'picture.png';
+async function attachPicture(url){
+  try {
+    const data = (await loadPicture(url)).split(',')[1];
+    const name = pictureName(url);
+    if(!files.some(f => f.data === data)) files.push({ name, data });
+    refreshBar();
+    input.focus();
+  } catch(e) { console.warn('[picture]', e.message); }
+}
+
+// drawn icons, not emoji: they look the same however and whenever the message is redrawn
+const ICON_CLIP = 'M11 4.5 6 9.5a1.5 1.5 0 0 0 2.1 2.1l5.4-5.4a3 3 0 0 0-4.2-4.2L3.7 7.600a4.500 4.500 0 0 0 6.400 6.400L14.500 9.600';
+const ICON_SAVE = 'M8 2v8M4.5 7 8 10.5 11.5 7M3 13.500h10';
+function pictureButton(cls, title, icon, action){
+  const b = document.createElement('button');
+  b.className = cls;
+  b.title = title;
+  b.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="${icon}"/></svg>`;
+  b.onclick = e => { e.stopPropagation(); action(); };
+  return b;
+}
+
+// a click anywhere else makes pictures small again (and blurred, if blur is on)
+document.addEventListener('click', e => {
+  const own = e.target.closest?.('.gen-box');
+  chat.querySelectorAll('.gen-box').forEach(box => {
+    const img = box.querySelector('.gen-img');
+    if(box === own || !img) return;
+    img.classList.remove('big', 'shown');
+    bigPictures.delete(img.dataset.url);
+    shownPictures.delete(img.dataset.url);
+  });
+}, true);
+
+function picture(url){
+  const box = document.createElement('span'), img = document.createElement('img');
+  box.className = 'gen-box';
+  img.className = 'gen-img' + (shownPictures.has(url) ? ' shown' : '') + (bigPictures.has(url) ? ' big' : '');
+  loadPicture(url).then(d => { img.src = d; }, () => img.onerror());
+  img.alt = 'generated picture';
+  img.dataset.url = url;
+  img.onclick = () => {
+    if(document.body.classList.contains('blur') && !img.classList.contains('shown')){
+      img.classList.add('shown'); shownPictures.add(url); return;       // first click only reveals
+    }
+    if(img.classList.toggle('big')) bigPictures.add(url);
+    else { bigPictures.delete(url); img.classList.remove('shown'); shownPictures.delete(url); }
+  };
+  img.onerror = () => { box.textContent = '🖼 picture is not available (is ComfyUI running?)'; };
+  box.append(img,
+    pictureButton('gen-btn gen-save', 'Save picture as…', ICON_SAVE,
+      () => window.api.savePicture(url).catch(e => console.warn('[picture]', e.message))),
+    pictureButton('gen-btn gen-attach', 'Attach to the next message', ICON_CLIP, () => attachPicture(url)));
+  return box;
+}
+function showPictures(){
+  const walker = document.createTreeWalker(chat, NodeFilter.SHOW_TEXT);
+  const found = [];
+  while(walker.nextNode()){
+    // only pictures of a ComfyUI on this computer: any other address could leak data
+    const m = /^`?🖼 (http:\/\/(?:127\.0\.0\.1|localhost):\d+\/view\?[^\s`]+|chat-image:[\w.%-]+)`?$/.exec(walker.currentNode.nodeValue.trim());
+    if(m && !walker.currentNode.parentElement.closest('.user, .code-box')) found.push([walker.currentNode, m[1]]);
+  }
+  for(const [node, url] of found) node.replaceWith(picture(url));
+}
+new MutationObserver(showPictures).observe(chat, { childList:true, subtree:true, characterData:true });
 window.api.onNotice(async text => {
   await parserRulesReady;                 // the history is drawn first
   const d = add('', 'system');

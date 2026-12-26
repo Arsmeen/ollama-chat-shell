@@ -18,10 +18,13 @@ let prompt0 = loadPrompt();
 // state of the View menu, kept between starts
 const uiFile = path.join(process.cwd(), 'ui-state.json');
 let pinPanel = false;
-try { pinPanel = !!JSON.parse(fs.readFileSync(uiFile, 'utf8')).pinPanel; } catch {}
-ipcMain.handle('ui:get', () => ({ pinPanel, theme: theme.current() }));
+let blurPictures = false;
+try { ({ pinPanel = false, blurPictures = false } = JSON.parse(fs.readFileSync(uiFile, 'utf8'))); } catch {}
+const saveUi = () => fs.writeFileSync(uiFile, JSON.stringify({ pinPanel, blurPictures }));
+ipcMain.handle('ui:get', () => ({ pinPanel, blurPictures, theme: theme.current() }));
 ipcMain.handle('theme:custom', (_e, colors) => { theme.saveCustom(colors); buildMenu(); });
 ipcMain.handle('theme:reset', (_e, base) => { theme.reset(base); buildMenu(); return theme.current(); });
+process.env.SOULCHAT_IMAGES = path.resolve(cfg.history_dir || './chat_history', 'images');   // for comfy-image.js
 configureOllama(cfg);   // server address from ollama_host / ollama_port (defaults: 127.0.0.1:11434)
 
 /* ---------- parser rules (parser-rules.json) ---------- */
@@ -41,6 +44,38 @@ function loadParserRules() {
 const parserRules = loadParserRules();
 require('./renderer/parser.js').configure(parserRules);   // main process uses it to cut thoughts out of the context
 configureRules(parserRules);                                  // parser-rules.json -> "stream"
+// ComfyUI answers 403 to requests coming from a page, so pictures are loaded here (directly, no proxy)
+// pictures of the private mode live next to the chat history
+const imagesDir = () => path.resolve(cfg.history_dir || './chat_history', 'images');
+const pictureName = url => path.basename(url.startsWith('chat-image:')
+  ? decodeURIComponent(url.slice(11)) : new URL(url).searchParams.get('filename') || 'picture.png');
+async function getPicture(url) {
+  if (url.startsWith('chat-image:')) {
+    const name = pictureName(url);
+    const ext = /\.(png|jpg|webp)$/i.exec(name)?.[1].toLowerCase();
+    if (!ext) throw new Error('not a picture');
+    return { type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext), data: await fs.promises.readFile(path.join(imagesDir(), name)) };
+  }
+  const u = new URL(url);
+  if (u.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(u.hostname) || u.pathname !== '/view')
+    throw new Error('address not allowed');
+  const res = await fetch(u, { redirect: 'error', signal: AbortSignal.timeout(20000) });
+  const type = res.headers.get('content-type') || '';
+  if (!res.ok || !/^image\/(png|jpe?g|webp|gif)/.test(type)) throw new Error('no picture: HTTP ' + res.status);
+  return { type, data: Buffer.from(await res.arrayBuffer()) };
+}
+ipcMain.handle('picture:get', async (_e, url) => {
+  const p = await getPicture(url);
+  return `data:${p.type};base64,${p.data.toString('base64')}`;
+});
+ipcMain.handle('picture:save', async (e, url) => {
+  const p = await getPicture(url);
+  const name = pictureName(url);
+  const { dialog } = require('electron');
+  const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender),
+    { defaultPath: path.join(app.getPath('pictures'), name) });
+  if (!r.canceled && r.filePath) await fs.promises.writeFile(r.filePath, p.data);
+});
 ipcMain.handle('cfg:parser', () => parserRules);
 
 ipcMain.handle('cfg:get', () => {
@@ -65,7 +100,9 @@ function buildMenu(){
   label:'View',
   submenu:[
     {label:'Always show side panel', type:'checkbox', checked:pinPanel,
-     click(item){ pinPanel=item.checked; fs.writeFileSync(uiFile, JSON.stringify({pinPanel})); broadcast('ui:pin',pinPanel); }},
+     click(item){ pinPanel=item.checked; saveUi(); broadcast('ui:pin',pinPanel); }},
+    {label:'Blur pictures', type:'checkbox', checked:blurPictures, accelerator:'CmdOrCtrl+B',
+     click(item){ blurPictures=item.checked; saveUi(); broadcast('ui:blur',blurPictures); }},
     {type:'separator'},
     {role:'reload'},
     {role:'forcereload'},
@@ -283,6 +320,8 @@ async function doPrepare() {
     send('chat:history', history.loadDayEntries(cfg));
     prompt0 = loadPrompt();                       // View -> Reload picks up edited prompt files
     if (prompt0.notice) send('chat:notice', prompt0.notice);
+    const tools = require('./lib/tools');
+    tools.ready(true).then(() => send('chat:notice', tools.load().notice));
     //console.log('a');
   } else {
     send('model:wrong');

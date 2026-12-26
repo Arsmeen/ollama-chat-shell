@@ -98,6 +98,24 @@ Ollama sends thoughts in a field of their own (`reasoning` / `thinking`). The fi
 
 The panel is hidden: a short click on the small arrow scrolls to the start of the message, holding it opens the panel. **View -> Always show side panel** pins it. **Find** opens the search. **Colors -> Customize colors…** opens a live editor of the *Custom* theme (saved automatically, can be reset to any preset). **Colors** also switches themes; the palettes are kept in `theme.json` and can be edited (then **Colors -> Apply colors file**).
 
+## Tools
+
+`tools.json` (next to config.json) lists the tools the model may call: `get_time`, `web_search`, `web_fetch`. Web tools work only through `proxy` (`socks5://` or `http://`; Tor: port 9050, Tor Browser: 9150). `search_url` is DuckDuckGo HTML or a SearXNG address with `format=json`. Tools work in text chat, not in requests with images. `num_ctx` in config.json enlarges the context.
+
+## Files and skills
+
+`list_dir`, `read_file` and `write_file` work only inside `home_dir` (relative to tools.json). Writing needs `allow_write` and your confirmation every time; the previous version is kept as `.bak`. With file access on, web requests are confirmed too (`confirm_web`). Skills are `.md` files in `home_dir/skills`; the model gets their names and first lines. Do not point `home_dir` at the folder with the app's own settings.
+
+## MCP servers and auto approval
+
+`mcp_servers` in tools.json: `"name": { "command": "npx", "args": [...], "env": {...} }` (stdio servers only). `"command": "node"` runs on the Node.js built into Electron (version 20), so nothing has to be installed; `npx` servers still need Node.js, and a full path to node.exe picks another version. `"tools": ["a","b"]` offers only those tools of the server. Each call is confirmed; `"auto_approve": true` inside a server trusts that server. **An MCP server is an ordinary program with your rights: `home_dir` and `proxy` do not restrict it.** `"auto_approve": true` at the top level turns off all confirmations (for advanced users, off by default).
+
+Pictures appear in the chat as thumbnails (click to enlarge); **View -> Blur pictures** (Ctrl+B) hides them until clicked.
+
+`mcp-servers/comfy-image.js` draws with a running ComfyUI (port 8188 or 8000). Settings in the server's `env`: `COMFY_URL`, `COMFY_CHECKPOINT`, `COMFY_STEPS`, `COMFY_CFG`, `COMFY_FORMAT` (`jpg` by default, `png`, `webp`), `COMFY_JPG_QUALITY`. JPG files do not keep the ComfyUI workflow inside, PNG does.
+
+**Private mode** (default): pictures are sent by ComfyUI over the network (`SaveImageWebsocket`), saved only to `chat_history/images`, and the task is deleted from ComfyUI's history. No WEBP in this mode. `COMFY_PRIVATE=0` returns to ordinary ComfyUI files. ComfyUI's own console log, the chat history and `packet_logs` are not affected.
+
 ## Parser rules (parser-rules.json)
 
 How a model reply is split into text / code / "Thoughts" blocks is described in **parser-rules.json** and implemented by `renderer/parser.js` (single left-to-right pass: once a thinking block is open, only its closing token is searched for, so fences, tags or the word `endthouts` inside the thoughts cannot break parsing).

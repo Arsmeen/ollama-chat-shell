@@ -1,7 +1,7 @@
 {
   "name": "ollama-electron-chat",
   "productName": "SoulChat",
-  "version": "0.1.16",
+  "version": "0.2.16",
   "description": "Tiny Electron chat that talks to Ollama",
   "author": "ArsMar <master@77.md>",
   "main": "main.js",
@@ -14,6 +14,8 @@
     "adm-zip": "^0.5.10",
     "electron-store": "^10.0.0",
     "iconv-lite": "^0.6.3",
+    "jpeg-js": "^0.4.4",
+    "pngjs": "^7.0.0",
     "undici": "^6.21.0"
   },
   "devDependencies": {
@@ -30,7 +32,13 @@
   "config": {
     "forge": {
       "packagerConfig": {
-        "icon": "assets/icon.ico"
+        "icon": "assets/icon.ico",
+        "ignore": [
+          "^/packet_logs",
+          "^/llm-home",
+          "^/ui-state\\.json",
+          "^/chat_history"
+        ]
       },
       "makers": [
         {

@@ -15,6 +15,9 @@ contextBridge.exposeInMainWorld('api', {
   onEditor: fn => ipcRenderer.on('ui:editor', (_e,t)=>fn(t)),
   saveColors: c => ipcRenderer.invoke('theme:custom', c),
   resetColors: base => ipcRenderer.invoke('theme:reset', base),
+  onBlur  : fn => ipcRenderer.on('ui:blur', (_e,v)=>fn(v)),
+  savePicture: url => ipcRenderer.invoke('picture:save', url),
+  getPicture: url => ipcRenderer.invoke('picture:get', url),
   onNotice: fn => ipcRenderer.on('chat:notice',(_e,t)=>fn(t)),
   onCfg  : fn => ipcRenderer.on('app:config',   (_e,c)=>fn(c)),
 
