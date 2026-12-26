@@ -1,5 +1,5 @@
-# Как отвечать на просьбу о новостях
+# How to answer a request for news
 
-1. Найти через web_search.
-2. Открыть 1-2 страницы через web_fetch.
-3. Дать краткую сводку со ссылками.
+1. Search with web_search.
+2. Open 1-2 pages with web_fetch.
+3. Give a short summary with links, in the user's language.

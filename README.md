@@ -112,7 +112,7 @@ The panel is hidden: a short click on the small arrow scrolls to the start of th
 
 Pictures appear in the chat as thumbnails (click to enlarge); **View -> Blur pictures** (Ctrl+B) hides them until clicked.
 
-`mcp-servers/comfy-image.js` draws with a running ComfyUI (port 8188 or 8000). Settings in the server's `env`: `COMFY_URL`, `COMFY_CHECKPOINT`, `COMFY_STEPS`, `COMFY_CFG`, `COMFY_FORMAT` (`jpg` by default, `png`, `webp`), `COMFY_JPG_QUALITY`. JPG files do not keep the ComfyUI workflow inside, PNG does.
+`mcp-servers/comfy-image.js` draws with a running ComfyUI (port 8188 or 8000). Settings in the server's `env`: `COMFY_URL`, `COMFY_HIRES_DENOISE` (0.4: how much the second pass of large pictures redraws), `COMFY_CHECKPOINT`, `COMFY_STEPS`, `COMFY_CFG`, `COMFY_FORMAT` (`jpg` by default, `png`, `webp`), `COMFY_JPG_QUALITY`. JPG files do not keep the ComfyUI workflow inside, PNG does.
 
 **Private mode** (default): pictures are sent by ComfyUI over the network (`SaveImageWebsocket`), saved only to `chat_history/images`, and the task is deleted from ComfyUI's history. No WEBP in this mode. `COMFY_PRIVATE=0` returns to ordinary ComfyUI files. ComfyUI's own console log, the chat history and `packet_logs` are not affected.
 

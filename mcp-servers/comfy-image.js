@@ -12,6 +12,7 @@ const TOOL = {
     negative: { type: 'string', description: 'what to avoid' },
     width: { type: 'integer', description: 'default 1024, at most 2048' },
     height: { type: 'integer', description: 'default 1024' },
+    base_size: { type: 'integer', description: 'native size of the model: default 1024, use 640 for SD 1.5 models' },
     checkpoint: { type: 'string', description: 'model file from list_models; leave out for the default' },
     steps: { type: 'integer', description: 'default 28' },
     cfg: { type: 'number', description: 'default 5' },
@@ -69,7 +70,7 @@ async function drawPrivate(base, workflow, kind) {
     await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(new Error('no websocket connection to ComfyUI')); });
     const finished = new Promise((ok, no) => {
       let node = null;
-      timer = setTimeout(() => no(new Error('drawing took too long and was stopped')), 110000);
+      timer = setTimeout(() => no(new Error('drawing took too long and was stopped')), 280000);
       ws.onclose = () => no(new Error('ComfyUI closed the connection'));
       ws.onmessage = e => {
         if (typeof e.data !== 'string') {                  // 4 bytes event, 4 bytes format, picture
@@ -136,7 +137,24 @@ function lib(name) {
 }
 const canJpg = () => { try { lib('pngjs'); lib('jpeg-js'); return true; } catch { return false; } };
 
-async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, format }) {
+// Models draw sanely only near the size they were trained on. Larger pictures are made in two
+// passes (hires fix): compose at the native size, then enlarge and redraw the details.
+function addSecondPass(workflow, width, height, baseSize) {
+  const native = Math.min(1536, Math.max(512, Number(baseSize) || 1024));
+  const ratio = native / Math.sqrt(width * height);
+  if (ratio > 0.87) return;                               // close enough for one pass
+  const side = v => Math.round(v * ratio / 64) * 64;
+  workflow[4].inputs.width = side(width);
+  workflow[4].inputs.height = side(height);
+  workflow[8] = { class_type: 'VAEDecode', inputs: { samples: ['5', 0], vae: ['1', 2] } };
+  workflow[9] = { class_type: 'ImageScale', inputs: { image: ['8', 0], upscale_method: 'lanczos', width, height, crop: 'disabled' } };
+  workflow[10] = { class_type: 'VAEEncode', inputs: { pixels: ['9', 0], vae: ['1', 2] } };
+  workflow[11] = { class_type: 'KSampler', inputs: { ...workflow[5].inputs, latent_image: ['10', 0],
+    denoise: Number(env.COMFY_HIRES_DENOISE) || 0.4 } };
+  workflow[6].inputs.samples = ['11', 0];
+}
+
+async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, format, base_size }) {
   let kind = String(format || env.COMFY_FORMAT || 'jpg').toLowerCase().replace('jpeg', 'jpg');
   if (!['jpg', 'png', 'webp'].includes(kind)) kind = 'jpg';
   let note = '';
@@ -158,6 +176,7 @@ async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, f
       // for JPG the PNG is only temporary
       : { class_type: kind === 'png' ? 'SaveImage' : 'PreviewImage', inputs: { images: ['6', 0], ...(kind === 'png' && { filename_prefix: 'SoulChat' }) } }
   };
+  addSecondPass(workflow, size(width), size(height), base_size);
   if (PRIVATE) {
     if (kind === 'webp') { kind = 'jpg'; note = ' WEBP is not possible without files in ComfyUI, made a JPG.'; }
     if (kind === 'jpg' && !canJpg()) { kind = 'png'; note = ' Saved as PNG: run "npm install" to get JPG.'; }
@@ -168,7 +187,7 @@ async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, f
   if (!res.ok) throw new Error('ComfyUI refused the task: ' + (await res.text()).slice(0, 600));
   const { prompt_id } = await res.json();
 
-  for (let i = 0; i < 110; i++) {                        // the chat waits 120 s for a tool
+  for (let i = 0; i < 280; i++) {                        // the chat waits 300 s for a tool
     await sleep(1000);
     const job = (await (await fetch(`${base}/history/${prompt_id}`)).json())[prompt_id];
     if (!job) continue;
