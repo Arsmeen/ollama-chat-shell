@@ -6,7 +6,7 @@ contextBridge.exposeInMainWorld('api', {
   cancel:    () => ipcRenderer.invoke('chat:cancel'),    // -> true if a running reply was stopped
 
   onChunk: fn => ipcRenderer.on('chat:chunk',   (_e,t)=>fn(t)),
-  onDone : fn => ipcRenderer.on('chat:done',    ()=>fn()),
+  onDone : fn => ipcRenderer.on('chat:done',    (_e, whole)=>fn(whole)),
   onHist : fn => ipcRenderer.on('chat:history', (_e,h)=>fn(h)),
   uiGet  : () => ipcRenderer.invoke('ui:get'),
   onSearch: fn => ipcRenderer.on('ui:search', ()=>fn()),

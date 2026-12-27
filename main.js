@@ -392,7 +392,8 @@ ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
       msgText = `${msgText}`;
     }
   }
-  const prompt = `${prompt0.text}\n\n${ctx}\n\nUser: ${msgText}\nAssistant:`;
+  const recent = require('./lib/fit-history.js').fit(ctx, prompt0.text + msgText, cfg);   // leave room for the reply
+  const prompt = `${prompt0.text}\n\n${recent}\n\nUser: ${msgText}\nAssistant:`;
   const temp   = cfg.temperature ?? 0.7;
 
   //console.log("Promt: ",prompt);
@@ -422,8 +423,10 @@ ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
     setTrayFlag('waiting', false);
     if (isWindowHidden) startTrayBlink();
     else stopTrayBlink();
-    history.addEntry(cfg, { user: text, ai: ans });
-    send('chat:done');
+    const marks = parserRules?.stream || {};
+    const whole = require('./lib/merge-thoughts.js').merge(ans, marks.thoughtOpen, marks.thoughtClose);
+    history.addEntry(cfg, { user: text, ai: whole });
+    send('chat:done', whole !== ans ? whole : null);
   });
   stream.on('error', e => {
     if (currentStream === stream) currentStream = null;

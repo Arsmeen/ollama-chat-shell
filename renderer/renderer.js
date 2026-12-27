@@ -830,9 +830,10 @@ window.api.onChunk(t => {
     follow();                               // only if the user has not scrolled up
   }
 });
-window.api.onDone(() => {
+window.api.onDone(whole => {
   generating=false; lastSent=null; setSendButton();
   if(!streamDiv) return;
+  if(whole) streamDiv.textContent = whole;   // the reply with its thoughts joined into one block
   enhanceCodeBlocks(streamDiv);
   attachBookmark(streamDiv);
   renderEmoji(streamDiv);

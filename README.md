@@ -147,6 +147,10 @@ The button **Approve all future** in a confirmation window works like `auto_appr
 
 `"docker_forget_shares": true` (tools.json): when the chat quits, the folders it added to Docker Desktop's *File sharing* list are removed from `%APPDATA%\Docker\settings-store.json`. **This stops Docker Desktop** (only if no containers are running). Folders that were in the list before are left alone.
 
+## Context size
+
+With `num_ctx` set, only as much of the newest history is sent (at most `history_max_chars`) as leaves room for the reply (`num_predict`) and for tools; the token count is estimated. During a long reply old tool results and thoughts are dropped from the request when it passes 70% of `num_ctx`. When the reply is done, everything from its first thought to the last is saved as one thought block.
+
 ## Parser rules (parser-rules.json)
 
 How a model reply is split into text / code / "Thoughts" blocks is described in **parser-rules.json** and implemented by `renderer/parser.js` (single left-to-right pass: once a thinking block is open, only its closing token is searched for, so fences, tags or the word `endthouts` inside the thoughts cannot break parsing).
