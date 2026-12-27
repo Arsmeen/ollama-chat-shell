@@ -25,6 +25,15 @@ ipcMain.handle('ui:get', () => ({ pinPanel, blurPictures, theme: theme.current()
 ipcMain.handle('theme:custom', (_e, colors) => { theme.saveCustom(colors); buildMenu(); });
 ipcMain.handle('theme:reset', (_e, base) => { theme.reset(base); buildMenu(); return theme.current(); });
 process.env.SOULCHAT_IMAGES = path.resolve(cfg.history_dir || './chat_history', 'images');   // for comfy-image.js
+// on quit: remove from Docker Desktop's list the folders the chat shared (tools.json: docker_forget_shares)
+app.on('will-quit', () => {
+  try {
+    const conf = JSON.parse(fs.readFileSync('tools.json', 'utf8').replace(/^\uFEFF/, ''));
+    if (conf.docker_forget_shares !== true) return;
+    require('child_process').spawn(process.execPath, [path.join(__dirname, 'lib', 'tools', 'forget-shares.js')],
+      { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }).unref();
+  } catch (e) { console.warn('[forget-shares]', e.message); }
+});
 configureOllama(cfg);   // server address from ollama_host / ollama_port (defaults: 127.0.0.1:11434)
 
 /* ---------- parser rules (parser-rules.json) ---------- */

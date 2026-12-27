@@ -756,6 +756,7 @@ function send(){
   input.value=''; input.scrollTop=0; input.setSelectionRange(0,0);  // ← cursor to the start
 
   if(!document.body.classList.contains('pinned')) setNavOpen(false);
+  stick = true;
   streamDiv=add('','assistant');
   generating=true; setSendButton();
   window.api.send({ text, images: files.map(f=>f.data), reasoning });
@@ -803,28 +804,41 @@ input.addEventListener('keydown', e => {
   // If Shift+Enter — default behavior: new line
 });
 
+/* ---------- keeping the end of the chat in view ---------- */
+let stick = true;                  // false after the user scrolls up, true again at the bottom
+let lastTop = 0, followUntil = Date.now() + 4000;      // the first seconds: the history is being drawn
+chat.addEventListener('scroll', () => {
+  if(chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40) stick = true;
+  else if(chat.scrollTop < lastTop) stick = false;
+  lastTop = chat.scrollTop;
+});
+function follow(){ if(stick) chat.scrollTop = chat.scrollHeight; }
+function followFor(ms){
+  followUntil = Math.max(followUntil, Date.now() + ms);
+  requestAnimationFrame(follow);
+  setTimeout(follow, 150);
+  setTimeout(follow, 500);
+}
+const late = () => { if(generating || Date.now() < followUntil) requestAnimationFrame(follow); };
+new MutationObserver(late).observe(chat, { childList:true, subtree:true, characterData:true });
+chat.addEventListener('load', late, true);             // pictures and emoji images
+
 /* streaming */
 window.api.onChunk(t => {
   if (streamDiv && generating){
-    // check whether we're near the bottom (≤ ~40 px)
-    const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
-
     streamDiv.textContent += t;
-
-    if (atBottom){
-      chat.scrollTop = chat.scrollHeight;   // scroll only if we were at the bottom
-    }
+    follow();                               // only if the user has not scrolled up
   }
 });
 window.api.onDone(() => {
   generating=false; lastSent=null; setSendButton();
   if(!streamDiv) return;
-  chat.scrollTop = chat.scrollHeight;
   enhanceCodeBlocks(streamDiv);
   attachBookmark(streamDiv);
   renderEmoji(streamDiv);
   if(streamDiv.classList.contains('typing')) streamDiv.classList.remove('typing');
   updateNavState();
+  followFor(1500);                          // formatting, emoji and pictures still change the height
 });
 
 /* attach */

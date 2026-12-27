@@ -7,6 +7,7 @@
   "allow_commands": true,
   "command_sandbox": "docker",
   "sandbox_memory": "4g",
+  "docker_forget_shares": true,
   "sandbox_packages": {
     "ffmpeg": ["ffmpeg"],
     "imagemagick": ["imagemagick"],

@@ -143,6 +143,10 @@ Docker setup (Windows): install Docker Desktop (to choose folders: `"Docker Desk
 
 The button **Approve all future** in a confirmation window works like `auto_approve` until `chat_history/approve-all.on` is deleted or **View -> Ask for confirmations again** is used. It does not cover commands without a sandbox (`"free"`).
 
+## Folders remembered by Docker
+
+`"docker_forget_shares": true` (tools.json): when the chat quits, the folders it added to Docker Desktop's *File sharing* list are removed from `%APPDATA%\Docker\settings-store.json`. **This stops Docker Desktop** (only if no containers are running). Folders that were in the list before are left alone.
+
 ## Parser rules (parser-rules.json)
 
 How a model reply is split into text / code / "Thoughts" blocks is described in **parser-rules.json** and implemented by `renderer/parser.js` (single left-to-right pass: once a thinking block is open, only its closing token is searched for, so fences, tags or the word `endthouts` inside the thoughts cannot break parsing).
