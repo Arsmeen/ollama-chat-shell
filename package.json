@@ -1,7 +1,7 @@
 {
   "name": "ollama-electron-chat",
   "productName": "SoulChat",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "description": "Tiny Electron chat that talks to Ollama",
   "author": "ArsMar <master@77.md>",
   "main": "main.js",
@@ -37,7 +37,8 @@
           "^/packet_logs",
           "^/llm-home",
           "^/ui-state\\.json",
-          "^/chat_history"
+          "^/chat_history",
+          "^/sandbox"
         ]
       },
       "makers": [

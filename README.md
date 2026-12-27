@@ -116,6 +116,33 @@ Pictures appear in the chat as thumbnails (click to enlarge); **View -> Blur pic
 
 **Private mode** (default): pictures are sent by ComfyUI over the network (`SaveImageWebsocket`), saved only to `chat_history/images`, and the task is deleted from ComfyUI's history. No WEBP in this mode. `COMFY_PRIVATE=0` returns to ordinary ComfyUI files. ComfyUI's own console log, the chat history and `packet_logs` are not affected.
 
+## Cancel
+
+Cancel stops the whole chain: the model, the running tool and the work the tool started elsewhere (a ComfyUI task). Rule for new tools and MCP servers: take the abort signal (MCP: `notifications/cancelled`, closed stdin) and stop the external work too.
+
+## Other folders, pictures, commands
+
+Naming a folder outside `home_dir` asks for access to it (with `auto_approve` it is given without asking). Access is recorded in `chat_history/folder-access.log` and lasts as long as its line is there: delete the line (or the file) to take it back. The app's own folder stays closed, except subfolders of `chat_history`, which can be granted like any other folder. After a refusal no other folder is asked for in the same reply. `manage_files` moves, copies, renames, makes folders and deletes to the recycle bin; `view_image` shows pictures to a vision model. `run_command` needs `"allow_commands": true`: **a command is not limited to the opened folders.** With `auto_approve` as well, any text the model reads can lead to a command on your computer.
+
+## Command sandbox (Docker)
+
+`"allow_commands": true` (the default) turns on `run_command`. `command_sandbox` in tools.json:
+
+- `"docker"` (default): every command runs in a new Linux container (Debian, `sh`) without network; only `home_dir` and the opened folders are mounted, as `/folders/<name>`. A folder that contains the app is never mounted. The names are the third column of `chat_history/folder-access.log` and may be edited. Without a working Docker nothing is run.
+- `"free"`: the command runs directly on your computer, **with all your rights and no limits**. At your own risk.
+
+Docker setup (Windows): install Docker Desktop (to choose folders: `"Docker Desktop Installer.exe" install --installation-dir="D:\Docker\App" --wsl-default-data-root="D:\Docker\Data"`), start it, check with `docker run --rm hello-world`.
+
+`sandbox_packages` lists what the model may ask to install: `"name": ["apt packages"]` (Debian). Each installation is confirmed and rebuilds the image `soulchat-sandbox` from `sandbox/Dockerfile`; the build downloads directly, not through `proxy`. To start over, delete the `sandbox` folder and run `docker rmi soulchat-sandbox`. `sandbox_memory` limits the container.
+
+## Replies that stop or loop
+
+`max_steps` (tools.json) limits tool rounds in one reply, `0` = no limit; the chat says when it is reached. The same call repeated 5 times in a row stops the tools in any case. `model_options` (config.json) is passed to Ollama as is, for example `{"repeat_penalty": 1.1, "num_predict": 8000}` against endless thinking (`num_predict` limits thoughts and answer together; too small cuts long replies).
+
+## Confirmations
+
+The button **Approve all future** in a confirmation window works like `auto_approve` until `chat_history/approve-all.on` is deleted or **View -> Ask for confirmations again** is used. It does not cover commands without a sandbox (`"free"`).
+
 ## Parser rules (parser-rules.json)
 
 How a model reply is split into text / code / "Thoughts" blocks is described in **parser-rules.json** and implemented by `renderer/parser.js` (single left-to-right pass: once a thinking block is open, only its closing token is searched for, so fences, tags or the word `endthouts` inside the thoughts cannot break parsing).

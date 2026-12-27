@@ -101,6 +101,8 @@ function buildMenu(){
   submenu:[
     {label:'Always show side panel', type:'checkbox', checked:pinPanel,
      click(item){ pinPanel=item.checked; saveUi(); broadcast('ui:pin',pinPanel); }},
+    {label:'Ask for confirmations again',
+     click(){ require('./lib/tools/confirm.js').reset(); broadcast('chat:notice','Confirmations are on again (unless auto_approve is set in tools.json).'); }},
     {label:'Blur pictures', type:'checkbox', checked:blurPictures, accelerator:'CmdOrCtrl+B',
      click(item){ blurPictures=item.checked; saveUi(); broadcast('ui:blur',blurPictures); }},
     {type:'separator'},
