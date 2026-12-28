@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, Tray, Menu, shell } = require('electron');
 const path = require('path');
 const fs   = require('fs');
 
-const { configure: configureOllama, configureRules, getBaseUrl, isServerUp, ensureModel, askStream, generateStream } = require('./lib/ollama.js');
+const { configure: configureOllama, configureRules, getBaseUrl, isServerUp, ensureModel, askStream, generateStream, isLoaded, load, unload } = require('./lib/ollama.js');
 const history = require('./lib/history.js');
 
 /* ---------- config ---------- */
@@ -43,7 +43,8 @@ const audioFile = url => {                                        // chat-audio:
   return path.join(audioDir(), dir, path.basename(name));
 };
 ipcMain.handle('audio:attach', async (_e, { name, data }) => {
-  const clean = path.basename(String(name)).replace(/[^\p{L}\p{N}._-]+/gu, '_');
+  const clean = path.basename(String(name)).replace(/[^\p{L}\p{N}._-]+/gu, '_')
+    .replace(/^[_.]+|_+(?=\.[^.]*$)/g, '') || 'audio';
   const buf = Buffer.from(data, 'base64'), dir = path.join(audioDir(), 'reference');
   fs.mkdirSync(dir, { recursive: true });
   let file = path.join(dir, clean);
@@ -376,6 +377,21 @@ ipcMain.handle('ollama:check', prepare);
 
 let currentStream = null;          // the reply that is being generated right now
 
+/* ----- the Load / Unload buttons: the chat model in the video memory ----- */
+let modelTask = '';                // '' | 'loading' | 'unloading'
+const modelState = async () => ({ loaded: await isLoaded(cfg.model), task: modelTask });
+async function changeModel(task, run) {
+  if (currentStream || modelTask) return modelState();      // never under a reply
+  modelTask = task;
+  try { await run(); }
+  catch (e) { console.warn('[model]', e.message); send('chat:notice', `⚠️ The model was not ${task === 'loading' ? 'loaded' : 'unloaded'}: ${e.message}`); }
+  finally { modelTask = ''; }
+  return modelState();
+}
+ipcMain.handle('model:state', modelState);
+ipcMain.handle('model:load', () => changeModel('loading', () => load(cfg.model)));
+ipcMain.handle('model:unload', () => changeModel('unloading', () => unload(cfg.model)));
+
 // Cancel: closes the connection to Ollama (generation stops) and drops the reply:
 // nothing is written to the history. false = nothing to cancel (the reply has just finished).
 ipcMain.handle('chat:cancel', () => {
@@ -409,7 +425,7 @@ ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
     : allCtx;
 
   // build the user's text
-  let msgText = text;
+  let msgText = history.forModel(text);
   if (useGen) {
     if (cfg.image_pre_message) {
       msgText = `${cfg.image_pre_message}\n${msgText}`;

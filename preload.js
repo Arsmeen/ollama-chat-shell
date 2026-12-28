@@ -3,6 +3,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('api', {
   send : data => ipcRenderer.invoke('chat:send', data),
   check:     () => ipcRenderer.invoke('ollama:check'),
+  modelState:  () => ipcRenderer.invoke('model:state'),    // -> { loaded, task }
+  modelLoad:   () => ipcRenderer.invoke('model:load'),
+  modelUnload: () => ipcRenderer.invoke('model:unload'),
   cancel:    () => ipcRenderer.invoke('chat:cancel'),    // -> true if a running reply was stopped
 
   onChunk: fn => ipcRenderer.on('chat:chunk',   (_e,t)=>fn(t)),

@@ -90,6 +90,8 @@ Ollama sends thoughts in a field of their own (`reasoning` / `thinking`). The fi
 
 `keep_alive` is how long Ollama keeps the model loaded after a request: `"30m"`, `"2h"`, a number of seconds, `-1` = until Ollama stops, `0` = unload at once. `null` or no option = the server's own setting (`OLLAMA_KEEP_ALIVE`, 5 minutes by default). Another program using the same model can change this time with its own requests.
 
+The **Load** / **Unload** buttons under **−** / **+** put the chat model into memory or free it without stopping Ollama. They are off while a reply is being written; a message sent to an unloaded model loads it by itself.
+
 ## System prompt from files
 
 `system_prompt` is a string or a list: `["Your role is an assistant", "file:personality.md", "formatting.txt"]`. Files are plain text, looked up next to config.json (or by full path), joined in the list order. The chat shows which files were read.
@@ -153,7 +155,34 @@ With `num_ctx` set, only as much of the newest history is sent (at most `history
 
 ## Music (ComfyUI + YuE2)
 
-Copy `comfy_nodes/soulchat_audio.py` into `ComfyUI/custom_nodes` and restart ComfyUI. Models: `checkpoints/yue2_3b_bf16.safetensors` and, for covers, `audio_encoders/sheetsage2_bf16.safetensors`. The tool `generate_audio` (server `comfy`) makes mp3 or flac; audio goes over the network only, no files stay in ComfyUI. Attached audio is kept in `chat_history/audio/reference`, results in `chat_history/audio/output`.
+Copy `comfy_nodes/soulchat_audio.py` into `ComfyUI/custom_nodes` and restart ComfyUI. ComfyUI 0.36.0 or newer is needed for YuE2; lengths over 360 seconds need a version whose *YuE2 Generate Music* node accepts them (the tool asks the node for its limit). The tool `generate_audio` (server `comfy`) makes mp3 or flac; audio goes over the network only, no files stay in ComfyUI. Attached audio is kept in `chat_history/audio/reference`, results in `chat_history/audio/output`.
+
+Models ([Comfy-Org/YuE2](https://huggingface.co/Comfy-Org/YuE2)):
+
+- [checkpoints](https://huggingface.co/Comfy-Org/YuE2/tree/main/checkpoints): `yue2_3b_bf16.safetensors` (used by default) and/or `yue2_3b_int8_convrot.safetensors`
+- [sheetsage2_bf16.safetensors](https://huggingface.co/Comfy-Org/YuE2/blob/main/audio_encoders/sheetsage2_bf16.safetensors), only for covers
+
+```
+ComfyUI/
+└── models/
+    ├── audio_encoders/
+    │   └── sheetsage2_bf16.safetensors
+    └── checkpoints/
+        ├── yue2_3b_bf16.safetensors
+        └── yue2_3b_int8_convrot.safetensors
+```
+
+To use the int8 checkpoint (or another file) set it in the server's settings in tools.json: `"env": { "COMFY_AUDIO_CHECKPOINT": "yue2_3b_int8_convrot.safetensors" }`. The encoder is set the same way with `COMFY_AUDIO_ENCODER`.
+
+Workflows for ComfyUI itself (the chat does not need them): [text to music](https://drive.google.com/file/d/1E8kZj-7FOQo8zfZT0-KeJ2JXdsMdHCKC/view), [reference to music](https://drive.google.com/file/d/1SuStKYvSYs0PqbjVld5q9CrrecdmUUyn/view). Model page: [YuE](https://github.com/multimodal-art-projection/YuE).
+
+The model may set `filename`, `max_duration` (10-900, default 120), `seed`, `steps`, `cfg`, sampling values and more; `generate_image` takes `filename` and `seed` too. A taken name gets a number: `name (2).mp3`.
+
+## Tool frames, players and sound
+
+After `generate_image` / `generate_audio` the reply shows frames with the prompts and the settings actually used (with **copy**). They are saved in the history but not sent back to the model. For other MCP servers: a text content with `"annotations": { "audience": ["user"] }` is shown the same way (`_meta["soulchat/label"]` names the frame).
+
+While something sounds, a pause button appears above the panel arrow, and for music also a loop box that plays all tracks of the chat one after another and a button that scrolls to the playing track. All players share one volume. The tray menu (Play / Pause / Stop) works with the speech or the music, whichever was started last. A bell rings when a reply that used tools is finished (`"tool_done_sound": false` in config.json turns it off).
 
 ## Video memory and batches
 

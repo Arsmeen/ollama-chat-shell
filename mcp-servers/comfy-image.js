@@ -21,6 +21,8 @@ const TOOL = {
     checkpoint: { type: 'string', description: 'model file from list_models; leave out for the default' },
     steps: { type: 'integer', description: 'default 28' },
     cfg: { type: 'number', description: 'default 5' },
+    seed: { type: 'integer', description: 'leave out for a random one; give it to repeat a picture' },
+    filename: { type: 'string', description: 'name of the file without extension; default SoulChat_<time>' },
     format: { type: 'string', enum: ['jpg', 'png', 'webp'], description: 'default jpg; give another only if the user asks' } } }
 };
 /* ---------- music with YuE2 ---------- */
@@ -31,16 +33,73 @@ const AUDIO_TOOL = {
   description: 'Make a song or music with ComfyUI (YuE2), or a cover of a reference track. Read the skill comfyui_audio.md first.',
   inputSchema: { type: 'object', properties: {
     items: ITEMS('tracks'),
-    style: { type: 'string', description: 'detailed style in English: genre, tempo, instruments, voice, mood' },
+    style: { type: 'string', description: 'detailed style: genre, tempo, instruments, voice, language of the singing, mood' },
     lyrics: { type: 'string', description: 'with [Verse], [Chorus], [Instrumental] sections; only [Instrumental] for music without voice' },
-    reference: { type: 'string', description: 'name of an attached or earlier made audio file, for a cover' },
-    duration: { type: 'integer', description: 'longest length in seconds, default 120, at most 300' },
+    reference: { type: 'string', description: 'file name of an attached or earlier made audio, for a cover' },
+    filename: { type: 'string', description: 'name of the file without extension, e.g. "Author-SongName"' },
+    max_duration: { type: 'integer', description: 'longest length in seconds, 10 to 900, default 120' },
     seed: { type: 'integer' },
+    steps: { type: 'integer', description: 'audio sampler steps, default 32' },
+    cfg: { type: 'number', description: 'audio sampler cfg, default 1' },
+    temperature: { type: 'number', description: 'default 1' },
+    top_p: { type: 'number', description: 'default 0.95' },
+    top_k: { type: 'integer', description: 'default 100' },
+    repetition_penalty: { type: 'number', description: 'default 1.2' },
+    cfg_scale: { type: 'number', description: 'guidance on style and lyrics, default 1 (off); newer ComfyUI only' },
+    score_max_tokens: { type: 'integer', description: 'limit of the written score (not for covers), default 8192' },
     mode: { type: 'string', enum: ['full', 'melody'], description: 'full (default) keeps melody and chords; melody keeps only the melody, freer covers' },
     format: { type: 'string', enum: ['mp3', 'flac'], description: 'default mp3' } } }
 };
 
-async function audio({ style, lyrics, reference, duration, seed, format, mode }, signal) {
+/* ---------- file names and what the person sees about a run ---------- */
+// a number given by the model, kept inside sane limits; anything else = the default
+function num(v, def, min, max) {
+  const n = v === undefined || v === null || v === '' ? NaN : Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
+}
+// a name that Windows accepts and that cannot leave the folder
+function baseName(wanted) {
+  let s = String(wanted || '').replace(/\.(mp3|flac|wav|ogg|m4a|opus|png|jpe?g|webp)$/i, '')
+    .replace(/[<>:"/\\|?*`\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').slice(0, 100).replace(/^[. ]+|[. ]+$/g, '');
+  if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(s)) s = '_' + s;
+  return s || `SoulChat_${Date.now()}`;
+}
+// never overwrites: "name.mp3", "name (2).mp3", ...
+function saveNew(dir, wanted, kind, data) {
+  const fs = require('fs'), path = require('path'), base = baseName(wanted);
+  fs.mkdirSync(dir, { recursive: true });
+  for (let n = 1; ; n++) {
+    const name = `${base}${n > 1 ? ` (${n})` : ''}.${kind}`;
+    try { fs.writeFileSync(path.join(dir, name), data, { flag: 'wx' }); return name; }
+    catch (e) { if (e.code !== 'EEXIST' || n > 999) throw e; }
+  }
+}
+// an address part without characters that markdown would change
+const encodeName = s => encodeURIComponent(s).replace(/[!'()*~_]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+const settings = values => Object.entries(values).filter(([, v]) => v !== undefined && v !== '')
+  .map(([k, v]) => `${k}: ${v}`).join('\n');
+
+// the reference as the model names it: an address, the file name, or the name the file had before attaching
+function findAudio(reference) {
+  const fs = require('fs'), path = require('path');
+  let text = String(reference).trim().replace(/^\[audio file:\s*|\]$/g, '').replace(/^`?(🎵 )?(chat-audio:)?|`$/g, '');
+  try { text = decodeURIComponent(text); } catch {}
+  const wanted = path.basename(text);
+  const files = ['reference', 'output'].flatMap(d => {
+    try { return fs.readdirSync(path.join(AUDIO, d)).map(name => ({ name, file: path.join(AUDIO, d, name) })); }
+    catch { return []; }
+  });
+  const plain = s => s.toLowerCase().normalize('NFC').replace(/\.(mp3|flac|wav|ogg|m4a|opus)$/, '').replace(/[^\p{L}\p{N}]+/gu, '');
+  const same = plain(wanted);
+  const found = files.find(f => f.name === wanted) ||
+    (same && files.filter(f => plain(f.name) === same).sort((a, b) => fs.statSync(b.file).mtimeMs - fs.statSync(a.file).mtimeMs)[0]);
+  if (found) return found;
+  throw new Error(`no such audio file: ${wanted}. ` + (files.length
+    ? 'There are: ' + files.slice(-20).map(f => f.name).join(', ') : 'The user has to attach it to a message.'));
+}
+
+async function audio(input, signal, show) {
+  const { style, lyrics, reference, seed, format, mode, filename } = input;
   const fs = require('fs'), path = require('path');
   let base;
   for (const url of URLS) {
@@ -50,39 +109,55 @@ async function audio({ style, lyrics, reference, duration, seed, format, mode },
   const info = await (await fetch(base + '/object_info/SoulChatSendAudio')).json();
   if (!info.SoulChatSendAudio) throw new Error('the SoulChat audio nodes are missing: copy comfy_nodes/soulchat_audio.py into ComfyUI/custom_nodes and restart ComfyUI');
 
+  const source = reference ? findAudio(reference) : null;
+  // what this ComfyUI allows: older versions stop at 360 seconds, newer ones have cfg_scale
+  let node = {};
+  try {
+    const i = (await (await fetch(base + '/object_info/YuE2GenerateMusic')).json()).YuE2GenerateMusic.input;
+    node = { ...i.required, ...i.optional };
+  } catch {}
+  const duration = Math.round(num(input.max_duration ?? input.duration, 120, 10, Math.min(900, Number(node.max_duration?.[1]?.max) || 900)));
+  const sampling = { temperature: num(input.temperature, 1, 0.1, 2), top_p: num(input.top_p, 0.95, 0.05, 1),
+    top_k: Math.round(num(input.top_k, 100, 0, 500)), repetition_penalty: num(input.repetition_penalty, 1.2, 1, 2) };
+  const steps = Math.round(num(input.steps, 32, 1, 200)), cfg = num(input.cfg, 1, 0, 20);
+  const scale = node.cfg_scale ? { cfg_scale: num(input.cfg_scale, 1, 0, 100) } : {};
+  const scoreTokens = Math.round(num(input.score_max_tokens, 8192, 256, 32768));
+  const checkpoint = env.COMFY_AUDIO_CHECKPOINT || 'yue2_3b_bf16.safetensors';
   const kind = format === 'flac' ? 'flac' : 'mp3';
   const n = (class_type, inputs) => ({ class_type, inputs });
   const rnd = () => Math.floor(Math.random() * 1e14);
-  const s = Number.isFinite(Number(seed)) && seed !== undefined ? Number(seed) : rnd();
+  const s = num(seed, rnd(), 0, Number.MAX_SAFE_INTEGER);
   const score = mode === 'melody' ? 'melody' : 'full';
   const text = { clip: ['1', 1], style: String(style || ''), lyrics: String(lyrics || (reference ? '' : '[Instrumental]')) };
   const workflow = {
-    1: n('CheckpointLoaderSimple', { ckpt_name: env.COMFY_AUDIO_CHECKPOINT || 'yue2_3b_bf16.safetensors' }),
+    1: n('CheckpointLoaderSimple', { ckpt_name: checkpoint }),
     3: n('YuE2GenerateMusic', { ...text, abc: ['2', 0], seed: s, mode: score,
-      max_duration: Math.min(300, Math.max(10, Number(duration) || 120)), temperature: 1, top_p: 0.95, top_k: 100, repetition_penalty: 1.2 }),
+      max_duration: duration, ...sampling, ...scale }),
     4: n('EmptyYuE2LatentAudio', { seconds: ['3', 1], batch_size: 1 }),
     5: n('KSampler', { model: ['1', 0], positive: ['3', 0], negative: ['3', 0], latent_image: ['4', 0], seed: s,
-      steps: 32, cfg: 1, sampler_name: 'dpm_2', scheduler: 'sgm_uniform', denoise: 1 }),
+      steps, cfg, sampler_name: 'dpm_2', scheduler: 'sgm_uniform', denoise: 1 }),
     6: n('VAEDecodeAudio', { samples: ['5', 0], vae: ['1', 2] }),
     7: n('SoulChatSendAudio', { audio: ['6', 0], format: kind })
   };
-  if (reference) {                                        // cover: the score comes from the reference track
-    const name = path.basename(decodeURIComponent(String(reference).replace(/^chat-audio:/, '')));
-    const file = ['reference', 'output'].map(d => path.join(AUDIO, d, name)).find(f => fs.existsSync(f));
-    if (!file) throw new Error('no such audio file: ' + name + '. The user has to attach it to a message.');
+  if (source) {                                           // cover: the score comes from the reference track
     workflow[2] = n('SheetSage2AudioToABC', { audio_encoder: ['8', 0], audio: ['9', 0], mode: score });
     workflow[8] = n('AudioEncoderLoader', { audio_encoder_name: env.COMFY_AUDIO_ENCODER || 'sheetsage2_bf16.safetensors' });
-    workflow[9] = n('SoulChatLoadAudio', { data: fs.readFileSync(file).toString('base64') });
+    workflow[9] = n('SoulChatLoadAudio', { data: fs.readFileSync(source.file).toString('base64') });
   } else {
-    workflow[2] = n('YuE2GenerateABC', { ...text, seed: s, mode: score, max_abc_tokens: 8192, temperature: 0.7,
+    workflow[2] = n('YuE2GenerateABC', { ...text, seed: s, mode: score, max_abc_tokens: scoreTokens, temperature: 0.7,
       top_p: 0.9, top_k: 30, repetition_penalty: 1.005, penalty_window: 100 });
   }
-  const [data] = await runTask(base, workflow, signal, 1750000,
+  // long tracks take longer: about half an hour at least, 90 minutes for 900 seconds
+  const [data] = await runTask(base, workflow, signal, Math.max(1750000, duration * 6000),
     b => b.readUInt32BE(0) === 7001 ? b.subarray(4) : null);
-  const name = `SoulChat_${Date.now()}.${kind}`;
-  fs.mkdirSync(path.join(AUDIO, 'output'), { recursive: true });
-  fs.writeFileSync(path.join(AUDIO, 'output', name), data);
-  return `Track saved: ${path.join(AUDIO, 'output', name)} (seed ${s}) chat-audio:${encodeURIComponent('output/' + name)}`;
+  const name = saveNew(path.join(AUDIO, 'output'), filename, kind, data);
+  show('settings', settings({ type: source ? 'ref2audio (cover)' : 'text2audio', file: name, reference: source?.name,
+    mode: score, max_duration: duration, seed: s, steps, cfg, sampler: 'dpm_2 / sgm_uniform', ...sampling, ...scale,
+    score_max_tokens: source ? undefined : scoreTokens, checkpoint,
+    audio_encoder: source ? workflow[8].inputs.audio_encoder_name : undefined }));
+  show('style', text.style);
+  if (text.lyrics) show('lyrics', text.lyrics);
+  return `Track saved: ${path.join(AUDIO, 'output', name)} (file name: ${name}, seed ${s}) chat-audio:${encodeName('output/' + name)}`;
 }
 
 const LIST = { name: 'list_models', description: 'List the image models (checkpoints) ComfyUI has right now.',
@@ -128,7 +203,7 @@ async function stopTask(base, id) {
   await post(base + '/interrupt', { prompt_id: id }).catch(() => {});     // with the id: other tasks go on
 }
 
-async function drawPrivate(base, workflow, kind, signal) {
+async function drawPrivate(base, workflow, kind, signal, filename) {
   if (typeof WebSocket === 'undefined') throw new Error('private mode needs Node.js 22 or newer (or add "--experimental-websocket" before the script in "args")');
   const info = await (await fetch(base + '/object_info/SaveImageWebsocket')).json();
   if (!info.SaveImageWebsocket) throw new Error('this ComfyUI has no SaveImageWebsocket node; nothing was drawn. COMFY_PRIVATE=0 draws with ordinary files');
@@ -137,21 +212,21 @@ async function drawPrivate(base, workflow, kind, signal) {
     // 4 bytes event, 4 bytes picture format, the PNG
     return node === '7' && b.readUInt32BE(0) === 1 && b.readUInt32BE(4) === 2 ? b.subarray(8) : null;
   });
-  return savePictures(pictures, kind);
+  return savePictures(pictures, kind, filename);
 }
 
 let batching = 0;                       // inside a batch the ComfyUI models stay loaded
 const freeComfy = url => post(url + '/free', { unload_models: true, free_memory: true }).catch(() => {});
 // many pictures or tracks in one call, without the chat model in between
-async function batch(make, input, signal) {
-  if (!Array.isArray(input.items) || !input.items.length) return make(input, signal);
+async function batch(make, input, signal, show) {
+  if (!Array.isArray(input.items) || !input.items.length) return make(input, signal, show);
   if (input.items.length > 20) throw new Error('at most 20 items in one call');
   const { items, ...common } = input, done = [];
   batching++;
   try {
     for (const [i, item] of items.entries()) {
       if (signal.aborted) break;
-      try { done.push(`${i + 1}. ${await make({ ...common, ...item }, signal)}`); }
+      try { done.push(`${i + 1}. ${await make({ ...common, ...item }, signal, show)}`); }
       catch (e) { done.push(`${i + 1}. FAILED: ${e.message}`); }
     }
   } finally {
@@ -212,30 +287,28 @@ async function runTask(base, workflow, signal, ms, take) {
   }
 }
 
-function savePictures(pictures, kind) {
-  const fs = require('fs'), path = require('path');
-  fs.mkdirSync(IMAGES, { recursive: true });
-  return pictures.map((png, i) => {
+function savePictures(pictures, kind, filename) {
+  const path = require('path');
+  return pictures.map(png => {
     let data = png;
     if (kind === 'jpg') {
       const { PNG } = lib('pngjs'), jpeg = lib('jpeg-js');
       const img = PNG.sync.read(png);
       data = jpeg.encode({ data: img.data, width: img.width, height: img.height }, Number(env.COMFY_JPG_QUALITY) || 92).data;
     }
-    const name = `SoulChat_${Date.now()}_${i + 1}.${kind}`;
-    fs.writeFileSync(path.join(IMAGES, name), data);
-    return `Picture saved: ${path.join(IMAGES, name)} chat-image:${name}`;
+    const name = saveNew(IMAGES, filename, kind, data);
+    return `Picture saved: ${path.join(IMAGES, name)} (file name: ${name}) chat-image:${encodeName(name)}`;
   }).join('\n');
 }
 
 // SaveImage of ComfyUI writes only PNG: convert here and put the JPG into its output folder
-async function toJpg(base, file) {
+async function toJpg(base, file, filename) {
   const { PNG } = lib('pngjs'), jpeg = lib('jpeg-js');
   const png = PNG.sync.read(Buffer.from(await (await fetch(`${base}/view?${new URLSearchParams(file)}`)).arrayBuffer()));
   const jpg = jpeg.encode({ data: png.data, width: png.width, height: png.height }, Number(env.COMFY_JPG_QUALITY) || 92).data;
   const form = new FormData();
   form.append('type', 'output');
-  form.append('image', new Blob([jpg], { type: 'image/jpeg' }), `SoulChat_${Date.now()}.jpg`);
+  form.append('image', new Blob([jpg], { type: 'image/jpeg' }), `${baseName(filename)}.jpg`);
   const res = await fetch(base + '/upload/image', { method: 'POST', body: form });
   if (!res.ok) throw new Error('ComfyUI did not take the JPG: HTTP ' + res.status);
   const saved = await res.json();
@@ -268,7 +341,7 @@ function addSecondPass(workflow, width, height, baseSize) {
   workflow[6].inputs.samples = ['11', 0];
 }
 
-async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, format, base_size }, signal) {
+async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, format, base_size, seed, filename }, signal, show) {
   let kind = String(format || env.COMFY_FORMAT || 'jpg').toLowerCase().replace('jpeg', 'jpg');
   if (!['jpg', 'png', 'webp'].includes(kind)) kind = 'jpg';
   let note = '';
@@ -276,25 +349,38 @@ async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, f
   const { base, ckpt } = await findComfy(String(checkpoint || CKPT));
   const size = v => Math.min(2048, Math.max(512, Math.round((Number(v) || 1024) / 8) * 8));
   const text = t => ({ class_type: 'CLIPTextEncode', inputs: { text: t, clip: ['1', 1] } });
+  const used = { negative: String(negative || 'worst quality, low quality, bad anatomy, watermark, text'),
+    seed: num(seed, Math.floor(Math.random() * 1e15), 0, Number.MAX_SAFE_INTEGER),
+    steps: Math.round(num(steps, Number(env.COMFY_STEPS) || 28, 1, 80)), cfg: num(cfg, Number(env.COMFY_CFG) || 5, 0, 30) };
   const workflow = {
     1: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: ckpt } },
     2: text('masterpiece, best quality, ' + String(prompt || '')),
-    3: text(String(negative || 'worst quality, low quality, bad anatomy, watermark, text')),
+    3: text(used.negative),
     4: { class_type: 'EmptyLatentImage', inputs: { width: size(width), height: size(height), batch_size: 1 } },
     5: { class_type: 'KSampler', inputs: { model: ['1', 0], positive: ['2', 0], negative: ['3', 0], latent_image: ['4', 0],
-      seed: Math.floor(Math.random() * 1e15), steps: Math.min(80, Number(steps) || Number(env.COMFY_STEPS) || 28), cfg: Number(cfg) || Number(env.COMFY_CFG) || 5,
+      seed: used.seed, steps: used.steps, cfg: used.cfg,
       sampler_name: 'euler_ancestral', scheduler: 'normal', denoise: 1 } },
     6: { class_type: 'VAEDecode', inputs: { samples: ['5', 0], vae: ['1', 2] } },
     7: kind === 'webp'
-      ? { class_type: 'SaveAnimatedWEBP', inputs: { images: ['6', 0], filename_prefix: 'SoulChat', fps: 1, lossless: false, quality: 92, method: 'default' } }
+      ? { class_type: 'SaveAnimatedWEBP', inputs: { images: ['6', 0], filename_prefix: baseName(filename), fps: 1, lossless: false, quality: 92, method: 'default' } }
       // for JPG the PNG is only temporary
-      : { class_type: kind === 'png' ? 'SaveImage' : 'PreviewImage', inputs: { images: ['6', 0], ...(kind === 'png' && { filename_prefix: 'SoulChat' }) } }
+      : { class_type: kind === 'png' ? 'SaveImage' : 'PreviewImage', inputs: { images: ['6', 0], ...(kind === 'png' && { filename_prefix: baseName(filename) }) } }
   };
   addSecondPass(workflow, size(width), size(height), base_size);
+  const report = result => {
+    show('settings', settings({ type: 'text2image', file: /\(file name: ([^\n]*)\) chat-image:/.exec(result)?.[1],
+      size: `${size(width)}x${size(height)}`,
+      second_pass: workflow[11] ? `composed at ${workflow[4].inputs.width}x${workflow[4].inputs.height}, denoise ${workflow[11].inputs.denoise}` : undefined,
+      seed: used.seed, steps: used.steps, cfg: used.cfg, sampler: 'euler_ancestral / normal', checkpoint: ckpt,
+      added_to_prompt: 'masterpiece, best quality' }));
+    show('prompt', String(prompt || ''));
+    show('negative', used.negative);
+    return result;
+  };
   if (PRIVATE) {
     if (kind === 'webp') { kind = 'jpg'; note = ' WEBP is not possible without files in ComfyUI, made a JPG.'; }
     if (kind === 'jpg' && !canJpg()) { kind = 'png'; note = ' Saved as PNG: run "npm install" to get JPG.'; }
-    return await drawPrivate(base, workflow, kind, signal) + note;
+    return report(await drawPrivate(base, workflow, kind, signal, filename) + note);
   }
   const res = await fetch(base + '/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt: workflow }) });
@@ -308,12 +394,12 @@ async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, f
     if (!job) continue;
     let files = Object.values(job.outputs || {}).flatMap(o => o.images || []);
     if (!files.length) throw new Error('generation failed: ' + JSON.stringify(job.status?.messages?.at(-1)).slice(0, 600));
-    if (kind === 'jpg') files = await Promise.all(files.map(f => toJpg(base, f)));
+    if (kind === 'jpg') files = await Promise.all(files.map(f => toJpg(base, f, filename)));
     // give the video memory back to the chat model
     await fetch(base + '/free', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ unload_models: true, free_memory: true }) }).catch(() => {});
-    return 'Picture saved in the ComfyUI output folder: ' +
-      files.map(f => `${f.filename} (${base}/view?${new URLSearchParams(f)})`).join(', ') + note;
+    return report('Picture saved in the ComfyUI output folder: ' +
+      files.map(f => `${f.filename} (${base}/view?${new URLSearchParams(f)})`).join(', ') + note);
   }
   await stopTask(base, prompt_id);
   return 'Stopped: it took too long. Nothing to show.  The picture will appear in the ComfyUI output folder.';
@@ -343,9 +429,12 @@ input.on('line', async line => {
   running.set(m.id, control);
   try {
     const input = m.params.arguments || {};
+    // for the person only (not for the model): prompts and settings, shown as frames with "copy"
+    const seen = [];
+    const show = (label, text) => seen.push({ type: 'text', text, annotations: { audience: ['user'] }, _meta: { 'soulchat/label': label } });
     const text = m.params.name === 'list_models' ? await listModels()
-      : await batch(m.params.name === 'generate_audio' ? audio : draw, input, control.signal);
-    if (!control.signal.aborted) reply(m.id, { result: { content: [{ type: 'text', text }] } });
+      : await batch(m.params.name === 'generate_audio' ? audio : draw, input, control.signal, show);
+    if (!control.signal.aborted) reply(m.id, { result: { content: [{ type: 'text', text }, ...seen] } });
   } catch (e) {
     if (!control.signal.aborted) reply(m.id, { result: { isError: true, content: [{ type: 'text', text: e.message }] } });
   }

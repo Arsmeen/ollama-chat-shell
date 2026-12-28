@@ -141,23 +141,41 @@ function currentAssistantElem(){
   }) || msgs[msgs.length-1];
 }
 
+// drawn icons: emoji such as ⏸ showed up as a broken character
+const svgIcon = body => `<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">${body}</svg>`;
+const ICONS = {
+  up:      svgIcon('<path d="M7 3l5 7H2z"/>'),
+  down:    svgIcon('<path d="M7 11L2 4h10z"/>'),
+  play:    svgIcon('<path d="M3.5 2l8.5 5-8.5 5z"/>'),
+  pause:   svgIcon('<path d="M3 2h3v10H3zM8 2h3v10H8z"/>'),
+  stop:    svgIcon('<path d="M3 3h8v8H3z"/>'),
+  find:    svgIcon('<circle cx="7" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.400"/><circle cx="7" cy="7" r="1.500"/><path d="M7 .500v2.500M7 11v2.500M.500 7H3M11 7h2.500" stroke="currentColor" stroke-width="1.400"/>'),
+  speaker: svgIcon('<path d="M1 5h3l4-3.5v11L4 9H1z"/><path d="M9.800 4.500a3.500 3.500 0 010 5M11 2.800a6 6 0 010 8.400" fill="none" stroke="currentColor" stroke-width="1.300" stroke-linecap="round"/>'),
+  loop:    svgIcon('<path d="M2.500 7V6a2.500 2.500 0 012.500-2.500h6M11.500 7v1A2.500 2.500 0 019 10.500H3M9.500 1.500l2 2-2 2M4.500 8.500l-2 2 2 2" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round"/>')
+};
+navUp.innerHTML = ICONS.up; navDown.innerHTML = ICONS.down; stopBtn.innerHTML = ICONS.stop; playback.innerHTML = ICONS.speaker;
+
+let ttsState = 'stopped';          // 'playing' | 'paused' | 'stopped'
+let ttsJob = 0;                    // changes on stop, so a chunk that arrives late is not played
+let lastSource = 'tts';            // what was started last: 'tts' | 'music'
+
 function resetPlaybackBtn(){
   currentAudio = null;
   currentUtter = null;
-  playback.textContent = '🔊';
-  renderEmoji(playback);
+  playback.innerHTML = ICONS.speaker;
   stopBtn.style.display = 'none';
   notifyTray('stopped');
 }
 
-function setPlayBtn(icon, showStop = false){
-  playback.textContent = icon;    // '🔊' | '▶' | '⏸'
-  renderEmoji(playback);
-  stopBtn.style.display = showStop ? 'block' : 'none';
+function setPlayBtn(icon, showStop = false){     // 'speaker' | 'play' | 'pause'
+  playback.innerHTML = ICONS[icon];
+  stopBtn.style.display = showStop ? 'flex' : 'none';
 }
 
-function notifyTray(state){   // 'playing' | 'paused' | 'stopped'
-  window.trayControl?.notify(state);
+function notifyTray(state){   // state of the speech: 'playing' | 'paused' | 'stopped'
+  if (ttsState !== 'playing' && state === 'playing') lastSource = 'tts';   // started or continued
+  ttsState = state;
+  updateMedia();
 }
 
 function splitByChunks(txt, size){
@@ -195,6 +213,7 @@ async function speakOpenAI(text) {
   let idx = 0;
   let preload = null; // { url, audio }
 
+  const job = ++ttsJob;
   // Async chunk loading function
   async function fetchChunk(i) {
     if(i >= parts.length) return null;
@@ -222,11 +241,13 @@ async function speakOpenAI(text) {
 
   // Main loop
   async function playNext() {
+    if(job !== ttsJob) return;
     if(idx >= parts.length) { resetPlaybackBtn(); return; }
 
     // If this is the first chunk — load it
     if(!preload) preload = await fetchChunk(idx);
 
+    if(job !== ttsJob) return;
     notifyTray('playing');
     currentAudio = preload.audio;
 
@@ -253,8 +274,10 @@ async function speakElevenLabs(text){
   const chunkSize = ttsCfg.chunk || 0;
   const parts = splitByChunks(text, chunkSize);
   let idx = 0;
+  const job = ++ttsJob;
 
   async function playNext(){
+    if (job !== ttsJob) return;
     if (idx >= parts.length){ resetPlaybackBtn(); return; }
 
     try{
@@ -281,6 +304,7 @@ async function speakElevenLabs(text){
       const url  = URL.createObjectURL(blob);
       const au   = new Audio(url);
       au.volume = curVolume;
+      if (job !== ttsJob) return;
       currentAudio = au;
 
       au.addEventListener('ended', () => { idx++; playNext(); }, {once:true});
@@ -355,15 +379,16 @@ playback.addEventListener('click', async () => {
   if (ttsCfg && (ttsCfg.provider === 'OpenAI' || ttsCfg.provider === 'ElevenLabs')) {
     if (currentAudio) {
       currentAudio.volume = curVolume; 
-      if (currentAudio.paused){ await currentAudio.play(); setPlayBtn('⏸', true); notifyTray('playing'); }
-      else                   { currentAudio.pause();       setPlayBtn('▶', true); notifyTray('paused'); }
+      if (currentAudio.paused){ await currentAudio.play(); setPlayBtn('pause', true); notifyTray('playing'); }
+      else                   { currentAudio.pause();       setPlayBtn('play', true);  notifyTray('paused'); }
       return;
     }
+    if (ttsState !== 'stopped') return;          // the first part is still being loaded
 
-    const text = selected || (currentAssistantElem()?.innerText || '');
+    const text = selected || spokenText(currentAssistantElem());
     if(!text) return;
 
-    setPlayBtn('⏸', true);
+    setPlayBtn('pause', true);
     notifyTray('playing');
     if (ttsCfg.provider === 'OpenAI') speakOpenAI(text);
     else                              speakElevenLabs(text);
@@ -375,11 +400,11 @@ playback.addEventListener('click', async () => {
   if (currentUtter) {
     if (speechSynthesis.paused) {          // ► resume
       speechSynthesis.resume();
-      setPlayBtn('⏸', true);
+      setPlayBtn('pause', true);
       notifyTray('playing');
     } else {                               // ❚❚ pause
       speechSynthesis.pause();
-      setPlayBtn('▶', true);
+      setPlayBtn('play', true);
       notifyTray('paused');
     }
     return;
@@ -390,9 +415,9 @@ playback.addEventListener('click', async () => {
     const u = new SpeechSynthesisUtterance(selected);
     u.volume = curVolume;
     currentUtter = u;
-    setPlayBtn('⏸', true);
+    setPlayBtn('pause', true);
     notifyTray('playing');
-    u.onend = u.onerror = resetPlaybackBtn;
+    u.onend = u.onerror = () => { if (currentUtter === u) resetPlaybackBtn(); };
     speechSynthesis.speak(u);
     return;
   }
@@ -401,23 +426,30 @@ playback.addEventListener('click', async () => {
   const msg = currentAssistantElem();
   if (!msg) return;
 
-  const u = new SpeechSynthesisUtterance(msg.innerText);
+  const u = new SpeechSynthesisUtterance(spokenText(msg));
   u.volume = curVolume;
   currentUtter = u;
-  setPlayBtn('⏸', true);
+  setPlayBtn('pause', true);
   notifyTray('playing');
-  u.onend = u.onerror = resetPlaybackBtn;
+  u.onend = u.onerror = () => { if (currentUtter === u) resetPlaybackBtn(); };
   speechSynthesis.speak(u);
 });
 
 stopBtn.addEventListener('click', ()=>{
-  if(currentAudio){ currentAudio.pause(); notifyTray('paused'); currentAudio=null; }
+  ttsJob++;
+  if(currentAudio) currentAudio.pause();
   speechSynthesis.cancel();
-  currentUtter=null;
-  playback.textContent='🔊';
-  stopBtn.style.display='none';
-  renderEmoji(playback);
+  resetPlaybackBtn();
 });
+
+// the text of a reply without the tool frames and players
+function spokenText(msg){
+  if(!msg) return '';
+  msg.classList.add('tts-read');
+  const text = msg.innerText;
+  msg.classList.remove('tts-read');
+  return text;
+}
 
 // --- inject a bookmark button into every AI reply --------------------------
 function attachBookmark(msgEl){
@@ -512,6 +544,9 @@ function simpleMarkdownToHtml(md) {
   // 2. Apply markdown rules only to the rest
   md = window.OutputParser.markdown(md);
 
+  // no empty lines between two frames that follow each other
+  md = md.replace(/\uFFF8(?:\s|<br>)+(?=\uFFF7)/g, '\uFFF8');
+
   // 3. Restore <main ...>...</main>
   md = md.replace(/\n?\uFFF7main(\d+)\uFFF8\n?/g, (m, i) => codeBlocks[+i]);
 
@@ -562,9 +597,10 @@ function enhanceCodeBlocks(root){
       tmp.innerHTML = p.content;
       tmp.childNodes.forEach(n=>root.appendChild(n));
     } else if(p.type === 'code'){
-      // wrap code in a frame
+      // wrap code in a frame; "tool-…" = prompts and settings of a tool call
       const wrapper = document.createElement('main');
-      wrapper.className = 'code-box';
+      const tool = p.lang.startsWith('tool-');
+      wrapper.className = 'code-box' + (tool ? ' tool-info' : '');
 
       const header = document.createElement('div');
       header.className = 'code-header';
@@ -574,7 +610,7 @@ function enhanceCodeBlocks(root){
             `<button class="code-nav-btn" data-dir="-1" title="Previous code block">▲</button>` +
             `<button class="code-nav-btn" data-dir="1" title="Next code block">▼</button>` +
           `</span>` +
-          `<span>${p.lang}</span>` +
+          `<span>${tool ? p.lang.slice(5) : p.lang}</span>` +
         `</div><button>copy</button>`;
 
       const pre  = document.createElement('pre');
@@ -730,7 +766,30 @@ window.api.onHist(async arr => {
 });
 
 /* send */
+/* ---------- Load / Unload the chat model ---------- */
+const loadB = document.getElementById('loadModel'), unloadB = document.getElementById('unloadModel');
+let model = { loaded: null, task: '' };         // loaded: null = unknown (no server)
+function paintModel(){
+  loadB.textContent = model.task === 'loading' ? '…' : 'Load';
+  unloadB.textContent = model.task === 'unloading' ? '…' : 'Unload';
+  const busy = generating || !!model.task;
+  loadB.disabled = busy || model.loaded !== false;
+  unloadB.disabled = busy || model.loaded !== true;
+}
+async function askModel(call){
+  try { model = await call() || model; }
+  catch (e) { console.warn('[model]', e); }
+  paintModel();
+}
+const refreshModel = () => askModel(window.api.modelState);
+loadB.onclick = () => { model.task = 'loading'; paintModel(); askModel(window.api.modelLoad); };
+unloadB.onclick = () => { model.task = 'unloading'; paintModel(); askModel(window.api.modelUnload); };
+// the model can leave memory by itself (keep_alive) or be loaded by a message: keep looking
+setInterval(refreshModel, 3000);
+
 function setSendButton(){
+  paintModel();
+  if(!generating) setTimeout(refreshModel, 0);
   sendB.textContent = generating ? 'Cancel' : 'Send';
   sendB.classList.toggle('cancel', generating);
 }
@@ -833,9 +892,27 @@ window.api.onChunk(t => {
     follow();                               // only if the user has not scrolled up
   }
 });
+// a short bell, made here so that no sound file is needed
+let bellContext = null;
+function ding(){
+  bellContext ??= new AudioContext();
+  bellContext.resume();
+  const t = bellContext.currentTime;
+  for(const [freq, level] of [[1568, 0.25], [4186, 0.08]]){
+    const osc = bellContext.createOscillator(), gain = bellContext.createGain();
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, level * curVolume), t + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+    osc.connect(gain).connect(bellContext.destination);
+    osc.start(t); osc.stop(t + 1.5);
+  }
+}
+
 window.api.onDone(whole => {
   generating=false; lastSent=null; setSendButton();
   if(!streamDiv) return;
+  if(fullCfg?.tool_done_sound !== false && /^`🔧 /m.test(streamDiv.rawText || '')) ding();
   // drawn again from the raw text; "whole" = the reply with its thoughts joined into one block
   if(whole || streamDiv.rawText) streamDiv.textContent = whole || streamDiv.rawText;
   enhanceCodeBlocks(streamDiv);
@@ -994,10 +1071,18 @@ window.api.onWrong(() => {
   add('⚠️ Ollama model wrong! Exit, change and start once more...');
 });
 
-window.trayControl?.onCmd(cmd=>{
-  if(cmd==='play' ) playback.click();
-  if(cmd==='pause') playback.click();
-  if(cmd==='stop' ) stopBtn.click();
+// tray menu: the speech or the music, whichever was started last; music if nothing is being read
+window.trayControl?.onCmd(cmd => {
+  const track = musicTrack();
+  if (track && (ttsState === 'stopped' || lastSource === 'music')) {
+    if (cmd === 'play')  track.play().catch(e => console.warn('[audio]', e.message));
+    if (cmd === 'pause') track.pause();
+    if (cmd === 'stop')  { track.pause(); track.currentTime = 0; updateMedia(); }
+    return;
+  }
+  if (cmd === 'play'  && ttsState !== 'playing') playback.click();
+  if (cmd === 'pause' && ttsState === 'playing') playback.click();
+  if (cmd === 'stop') stopBtn.click();
 });
 
 add('⏳ Initializing…');
@@ -1336,10 +1421,16 @@ function player(url){
   title.textContent = name;
   audio.controls = true;
   audio.setAttribute('controlslist', 'nodownload');
+  audio.dataset.url = url;
+  audio.volume = musicVolume;
+  audio.muted = musicMuted;
   window.api.getAudio(url).then(data => {
     const type = { mp3:'audio/mpeg', m4a:'audio/mp4', opus:'audio/ogg' }[name.split('.').pop().toLowerCase()] || 'audio/' + name.split('.').pop().toLowerCase();
     audio.src = URL.createObjectURL(new Blob([data], { type }));
-  }).catch(() => { title.textContent = name + ' (file not found)'; });
+  }).catch(() => {
+    title.textContent = name + ' (file not found)';
+    box.querySelectorAll('audio, button').forEach(x => x.remove());
+  });
   const attach = () => { if(!files.some(f => f.audio === url)) files.push({ name, audio: url }); refreshBar(); input.focus(); };
   box.append(title, audio,
     pictureButton('gen-btn', 'Save as…', ICON_SAVE, () => window.api.saveAudio(url).catch(e => console.warn('[audio]', e.message))),
@@ -1350,21 +1441,105 @@ function player(url){
 // starting one player stops all others
 document.addEventListener('play', e => {
   document.querySelectorAll('audio').forEach(a => { if(a !== e.target) a.pause(); });
+  lastAudio = e.target;
+  lastSource = 'music';
+  updateMedia();
+}, true);
+document.addEventListener('pause', () => updateMedia(), true);
+// the end of a track: with "loop" on, the next one of the chat starts, after the last the first
+document.addEventListener('ended', e => {
+  if (loopAll.checked && e.target.closest?.('.gen-audio')) {
+    const list = [...new Map([...chat.querySelectorAll('.gen-audio audio')].filter(a => a.src)
+      .map(a => [a.dataset.url, a])).values()];
+    const next = list[(list.findIndex(a => a.dataset.url === e.target.dataset.url) + 1) % list.length];
+    if (next) { next.currentTime = 0; next.play().catch(err => console.warn('[audio]', err.message)); }
+  }
+  updateMedia();
+}, true);
+// one volume for all players
+document.addEventListener('volumechange', e => {
+  if (!e.target.closest?.('.gen-audio')) return;
+  musicVolume = e.target.volume;
+  musicMuted = e.target.muted;
+  for (const box of players.values()) {
+    const a = box.querySelector('audio');
+    if (a) { a.volume = musicVolume; a.muted = musicMuted; }
+  }
+  chat.querySelectorAll('.gen-audio audio').forEach(a => { a.volume = musicVolume; a.muted = musicMuted; });
+  try { localStorage.setItem('musicVolume', String(musicVolume)); } catch {}
 }, true);
 function showAudio(){
   const walker = document.createTreeWalker(chat, NodeFilter.SHOW_TEXT), found = [];
   while(walker.nextNode()){
     const node = walker.currentNode;
-    if(/chat-audio:/.test(node.nodeValue) && !node.parentElement.closest('.gen-audio, .code-box')) found.push(node);
+    // not in thoughts: an address the model only mentions there is not a track
+    if(/chat-audio:/.test(node.nodeValue) && !node.parentElement.closest('.gen-audio, .code-box, .thought-box')) found.push(node);
   }
+  // only the app's own "🎵 address" marks, and only complete ones (not half a streamed name)
+  const file = 'chat-audio:(?:reference|output)%2F[\\w.%\\-\\p{L}]+?\\.(?:mp3|flac|wav|ogg|m4a|opus)';
+  const marked = new RegExp('`🎵 (' + file + ')`', 'u'), alone = new RegExp('^\\s*🎵 ?(' + file + ')`?(?![\\w%])', 'u');
   for(const node of found){
-    const m = /`?(?:🎵 )?(chat-audio:(?:reference|output)%2F[\w.%\-\p{L}]+)`?/u.exec(node.nodeValue);
+    // twemoji may have turned the note sign into a picture in front of the text
+    const sign = node.previousSibling?.alt === '🎵' ? node.previousSibling : null;
+    const text = (sign ? '🎵' : '') + node.nodeValue;
+    const m = marked.exec(text) || alone.exec(text);
     if(!m) continue;
-    const rest = node.splitText(m.index);
-    rest.nodeValue = rest.nodeValue.slice(m[0].length);
+    let rest = node;
+    if(sign){
+      const before = sign.previousSibling;
+      if(before?.nodeType === Node.TEXT_NODE && before.nodeValue.endsWith('`')) before.nodeValue = before.nodeValue.slice(0, -1);
+      sign.remove();
+      node.nodeValue = node.nodeValue.slice(m.index + m[0].length - 2);        // 2 = length of the sign
+    } else {
+      rest = node.splitText(m.index);
+      rest.nodeValue = rest.nodeValue.slice(m[0].length);
+    }
     rest.before(player(m[1]));
   }
 }
+
+/* ---------- pause and loop buttons next to the panel arrow ---------- */
+const mediaBar = document.getElementById('mediaBar'), mediaToggle = document.getElementById('mediaToggle');
+const loopBox = document.getElementById('loopBox'), loopAll = document.getElementById('loopAll');
+document.getElementById('loopIcon').innerHTML = ICONS.loop;
+const mediaFind = document.getElementById('mediaFind');
+mediaFind.innerHTML = ICONS.find;
+mediaFind.addEventListener('click', () => {
+  const box = lastAudio?.isConnected && lastAudio.closest('.gen-audio');
+  if (!box) return;
+  stick = false;                               // a reply being written must not pull the view back down
+  followUntil = 0;
+  box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  box.classList.remove('nav-flash'); void box.offsetWidth;
+  box.classList.add('nav-flash');
+});
+let lastAudio = null, musicVolume = 1, musicMuted = false, traySent = 'stopped';
+try { const v = parseFloat(localStorage.getItem('musicVolume')); if (v >= 0 && v <= 1) musicVolume = v; } catch {}
+
+// the track the tray works with: the one played last, else the newest of the chat
+const musicTrack = () => lastAudio?.isConnected ? lastAudio
+  : [...chat.querySelectorAll('.gen-audio audio')].filter(a => a.src).pop();
+
+function updateMedia(){
+  const a = lastAudio;
+  const music = !!a && a.isConnected && !a.ended && (!a.paused || a.currentTime > 0);
+  const speech = ttsState !== 'stopped';
+  mediaBar.hidden = !music && !speech;
+  loopBox.hidden = mediaFind.hidden = !music;
+  const useSpeech = speech && (!music || lastSource === 'tts');
+  const playing = useSpeech ? ttsState === 'playing' : music && !a.paused;
+  mediaToggle.innerHTML = playing ? ICONS.pause : ICONS.play;
+  mediaToggle.title = (playing ? 'Pause ' : 'Continue ') + (useSpeech ? 'reading aloud' : 'music');
+  mediaToggle.dataset.target = useSpeech ? 'speech' : 'music';
+  const state = ttsState === 'playing' || (a?.isConnected && !a.paused) ? 'playing' : 'stopped';
+  if (state !== traySent) { traySent = state; window.trayControl?.notify(state); }    // tray icon
+}
+mediaToggle.addEventListener('click', () => {
+  if (mediaToggle.dataset.target === 'speech') return playback.click();
+  if (lastAudio.paused) lastAudio.play().catch(e => console.warn('[audio]', e.message));
+  else lastAudio.pause();
+});
+new MutationObserver(() => { if (lastAudio) updateMedia(); }).observe(chat, { childList:true, subtree:true });
 function showPictures(){
   showAudio();
   const walker = document.createTreeWalker(chat, NodeFilter.SHOW_TEXT);

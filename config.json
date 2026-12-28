@@ -8,6 +8,7 @@
   "keep_alive": "30m",
   "num_ctx": 131072,
   "free_vram_for_tools": true,
+  "tool_done_sound": true,
   "model_options": {"repeat_penalty": 1.1, "num_predict": 16000},
   "thought_levels": ["none", null, "high"],
   "log_packets": false,
