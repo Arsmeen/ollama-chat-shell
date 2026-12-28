@@ -34,7 +34,7 @@ if (files.length === 0) {
 const root = path.join(__dirname, '..');
 const json = p => JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
 
-const folders = [['lib/tools', 'lib/tools'], ['mcp-servers', 'mcp-servers']];          // [folder on disk, folder in the archive]
+const folders = [['lib/tools', 'lib/tools'], ['mcp-servers', 'mcp-servers'], ['comfy_nodes', 'comfy_nodes']];          // [folder on disk, folder in the archive]
 const extra = [];                                      // single files
 
 // skills of the model (only them, not the other files of the home folder)

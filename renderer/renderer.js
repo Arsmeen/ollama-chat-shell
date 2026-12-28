@@ -743,9 +743,11 @@ function send(){
   const reasoning = +document.getElementById('reasonSel').value;
 
   const chatImageEmoji = '🖼️ ';
-  if (files.length) {
+  const pictures = files.filter(f => !f.audio), tracks = files.filter(f => f.audio);
+  if (pictures.length) {
     text = `${chatImageEmoji}${text}`;
   }
+  if (tracks.length) text = [text, ...tracks.map(f => `\`🎵 ${f.audio}\``)].filter(Boolean).join('\n');
 
   if(codeFiles.length) {
     text = '```startcode\n' + JSON.stringify(codeFiles, null, 2) + '\n```endcode\n\n' + text;
@@ -759,7 +761,7 @@ function send(){
   stick = true;
   streamDiv=add('','assistant');
   generating=true; setSendButton();
-  window.api.send({ text, images: files.map(f=>f.data), reasoning });
+  window.api.send({ text, images: pictures.map(f=>f.data), reasoning });
   files=[]; codeFiles=[]; refreshBar();
   if (recognizing) stopRec();
 }
@@ -826,14 +828,16 @@ chat.addEventListener('load', late, true);             // pictures and emoji ima
 /* streaming */
 window.api.onChunk(t => {
   if (streamDiv && generating){
-    streamDiv.textContent += t;
+    streamDiv.rawText = (streamDiv.rawText || '') + t;   // players and pictures replace text on screen
+    streamDiv.textContent = streamDiv.rawText;
     follow();                               // only if the user has not scrolled up
   }
 });
 window.api.onDone(whole => {
   generating=false; lastSent=null; setSendButton();
   if(!streamDiv) return;
-  if(whole) streamDiv.textContent = whole;   // the reply with its thoughts joined into one block
+  // drawn again from the raw text; "whole" = the reply with its thoughts joined into one block
+  if(whole || streamDiv.rawText) streamDiv.textContent = whole || streamDiv.rawText;
   enhanceCodeBlocks(streamDiv);
   attachBookmark(streamDiv);
   renderEmoji(streamDiv);
@@ -857,14 +861,19 @@ window.appConfig.get().then(c => {
   fileSel.accept = ['image/*', ...list].join(',');
 }).catch(e => console.error('[config] allowed_file_extensions:', e));
 
-const isAllowedFile = f => f.type.startsWith('image/') || !allowedExt.size ||   // no list -> no restriction
+const isAudio = f => f.type.startsWith('audio/') || /\.(mp3|wav|flac|ogg|m4a|opus)$/i.test(f.name);
+const isAllowedFile = f => f.type.startsWith('image/') || isAudio(f) || !allowedExt.size ||   // no list -> no restriction
   allowedExt.has((/\.[^.]+$/.exec(f.name) || [''])[0].toLowerCase());
 
 async function addFiles(list){
   const rejected=[];
   for(const f of list){
     if(!isAllowedFile(f)){ rejected.push(f.name); continue; }
-    if(f.type.startsWith('image/')){
+    if(isAudio(f)){
+      if(f.size > 50e6){ add('⚠️ Audio file is larger than 50 MB: '+f.name); continue; }
+      const data = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result.split(',')[1]); fr.readAsDataURL(f); });
+      files.push({ name: f.name, audio: await window.api.attachAudio({ name: f.name, data }) });
+    }else if(f.type.startsWith('image/')){
       const data=await new Promise(r=>{
         const fr=new FileReader();
         fr.onload=()=>r(fr.result.split(',')[1]); fr.readAsDataURL(f);
@@ -1316,7 +1325,48 @@ function picture(url){
     pictureButton('gen-btn gen-attach', 'Attach to the next message', ICON_CLIP, () => attachPicture(url)));
   return box;
 }
+/* ---------- audio players ---------- */
+const players = new Map();                 // address -> element, reused so that a redraw keeps it
+function player(url){
+  const old = players.get(url);
+  if(old && !old.isConnected) return old;
+  const box = document.createElement('span'), title = document.createElement('span'), audio = document.createElement('audio');
+  box.className = 'gen-audio';
+  const name = decodeURIComponent(url.slice('chat-audio:'.length)).split('/').pop();
+  title.textContent = name;
+  audio.controls = true;
+  audio.setAttribute('controlslist', 'nodownload');
+  window.api.getAudio(url).then(data => {
+    const type = { mp3:'audio/mpeg', m4a:'audio/mp4', opus:'audio/ogg' }[name.split('.').pop().toLowerCase()] || 'audio/' + name.split('.').pop().toLowerCase();
+    audio.src = URL.createObjectURL(new Blob([data], { type }));
+  }).catch(() => { title.textContent = name + ' (file not found)'; });
+  const attach = () => { if(!files.some(f => f.audio === url)) files.push({ name, audio: url }); refreshBar(); input.focus(); };
+  box.append(title, audio,
+    pictureButton('gen-btn', 'Save as…', ICON_SAVE, () => window.api.saveAudio(url).catch(e => console.warn('[audio]', e.message))),
+    pictureButton('gen-btn', 'Attach to the next message', ICON_CLIP, attach));
+  players.set(url, box);
+  return box;
+}
+// starting one player stops all others
+document.addEventListener('play', e => {
+  document.querySelectorAll('audio').forEach(a => { if(a !== e.target) a.pause(); });
+}, true);
+function showAudio(){
+  const walker = document.createTreeWalker(chat, NodeFilter.SHOW_TEXT), found = [];
+  while(walker.nextNode()){
+    const node = walker.currentNode;
+    if(/chat-audio:/.test(node.nodeValue) && !node.parentElement.closest('.gen-audio, .code-box')) found.push(node);
+  }
+  for(const node of found){
+    const m = /`?(?:🎵 )?(chat-audio:(?:reference|output)%2F[\w.%\-\p{L}]+)`?/u.exec(node.nodeValue);
+    if(!m) continue;
+    const rest = node.splitText(m.index);
+    rest.nodeValue = rest.nodeValue.slice(m[0].length);
+    rest.before(player(m[1]));
+  }
+}
 function showPictures(){
+  showAudio();
   const walker = document.createTreeWalker(chat, NodeFilter.SHOW_TEXT);
   const found = [];
   while(walker.nextNode()){

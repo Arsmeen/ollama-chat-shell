@@ -18,6 +18,9 @@ contextBridge.exposeInMainWorld('api', {
   onBlur  : fn => ipcRenderer.on('ui:blur', (_e,v)=>fn(v)),
   savePicture: url => ipcRenderer.invoke('picture:save', url),
   getPicture: url => ipcRenderer.invoke('picture:get', url),
+  attachAudio: file => ipcRenderer.invoke('audio:attach', file),
+  getAudio: url => ipcRenderer.invoke('audio:get', url),
+  saveAudio: url => ipcRenderer.invoke('audio:save', url),
   onNotice: fn => ipcRenderer.on('chat:notice',(_e,t)=>fn(t)),
   onCfg  : fn => ipcRenderer.on('app:config',   (_e,c)=>fn(c)),
 

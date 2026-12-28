@@ -151,6 +151,14 @@ The button **Approve all future** in a confirmation window works like `auto_appr
 
 With `num_ctx` set, only as much of the newest history is sent (at most `history_max_chars`) as leaves room for the reply (`num_predict`) and for tools; the token count is estimated. During a long reply old tool results and thoughts are dropped from the request when it passes 70% of `num_ctx`. When the reply is done, everything from its first thought to the last is saved as one thought block.
 
+## Music (ComfyUI + YuE2)
+
+Copy `comfy_nodes/soulchat_audio.py` into `ComfyUI/custom_nodes` and restart ComfyUI. Models: `checkpoints/yue2_3b_bf16.safetensors` and, for covers, `audio_encoders/sheetsage2_bf16.safetensors`. The tool `generate_audio` (server `comfy`) makes mp3 or flac; audio goes over the network only, no files stay in ComfyUI. Attached audio is kept in `chat_history/audio/reference`, results in `chat_history/audio/output`.
+
+## Video memory and batches
+
+With `free_vram_for_tools` (config.json, default on) the chat model is unloaded before a tool that needs the video memory and loaded again for the next step. Such tools say so themselves; for other MCP servers list them in the server's `"vram_tools"`. `generate_image` and `generate_audio` take up to 20 `items` in one call.
+
 ## Parser rules (parser-rules.json)
 
 How a model reply is split into text / code / "Thoughts" blocks is described in **parser-rules.json** and implemented by `renderer/parser.js` (single left-to-right pass: once a thinking block is open, only its closing token is searched for, so fences, tags or the word `endthouts` inside the thoughts cannot break parsing).

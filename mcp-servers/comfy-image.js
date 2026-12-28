@@ -4,10 +4,15 @@ const CKPT = env.COMFY_CHECKPOINT || 'novaAnimeXL_ilV190.safetensors';
 const URLS = env.COMFY_URL ? [env.COMFY_URL] : ['http://127.0.0.1:8188', 'http://127.0.0.1:8000'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+const VRAM = { 'soulchat/vram': true };       // the chat unloads its model before these tools
+const ITEMS = what => ({ type: 'array', items: { type: 'object' },
+  description: `several ${what} at once (at most 20): a list of objects with the same parameters; common ones may stay outside` });
 const TOOL = {
+  _meta: VRAM,
   name: 'generate_image',
   description: 'Draw a picture with ComfyUI (default: anime SDXL model). Write the prompt in English as comma separated tags.',
-  inputSchema: { type: 'object', required: ['prompt'], properties: {
+  inputSchema: { type: 'object', properties: {
+    items: ITEMS('pictures'),
     prompt: { type: 'string', description: 'what to draw, English tags' },
     negative: { type: 'string', description: 'what to avoid' },
     width: { type: 'integer', description: 'default 1024, at most 2048' },
@@ -18,6 +23,68 @@ const TOOL = {
     cfg: { type: 'number', description: 'default 5' },
     format: { type: 'string', enum: ['jpg', 'png', 'webp'], description: 'default jpg; give another only if the user asks' } } }
 };
+/* ---------- music with YuE2 ---------- */
+const AUDIO = env.SOULCHAT_AUDIO || require('path').resolve('chat_history', 'audio');
+const AUDIO_TOOL = {
+  _meta: VRAM,
+  name: 'generate_audio',
+  description: 'Make a song or music with ComfyUI (YuE2), or a cover of a reference track. Read the skill comfyui_audio.md first.',
+  inputSchema: { type: 'object', properties: {
+    items: ITEMS('tracks'),
+    style: { type: 'string', description: 'detailed style in English: genre, tempo, instruments, voice, mood' },
+    lyrics: { type: 'string', description: 'with [Verse], [Chorus], [Instrumental] sections; only [Instrumental] for music without voice' },
+    reference: { type: 'string', description: 'name of an attached or earlier made audio file, for a cover' },
+    duration: { type: 'integer', description: 'longest length in seconds, default 120, at most 300' },
+    seed: { type: 'integer' },
+    mode: { type: 'string', enum: ['full', 'melody'], description: 'full (default) keeps melody and chords; melody keeps only the melody, freer covers' },
+    format: { type: 'string', enum: ['mp3', 'flac'], description: 'default mp3' } } }
+};
+
+async function audio({ style, lyrics, reference, duration, seed, format, mode }, signal) {
+  const fs = require('fs'), path = require('path');
+  let base;
+  for (const url of URLS) {
+    try { if ((await fetch(url + '/system_stats', { signal: AbortSignal.timeout(3000) })).ok) { base = url; break; } } catch {}
+  }
+  if (!base) throw new Error('ComfyUI is not running at ' + URLS.join(' or '));
+  const info = await (await fetch(base + '/object_info/SoulChatSendAudio')).json();
+  if (!info.SoulChatSendAudio) throw new Error('the SoulChat audio nodes are missing: copy comfy_nodes/soulchat_audio.py into ComfyUI/custom_nodes and restart ComfyUI');
+
+  const kind = format === 'flac' ? 'flac' : 'mp3';
+  const n = (class_type, inputs) => ({ class_type, inputs });
+  const rnd = () => Math.floor(Math.random() * 1e14);
+  const s = Number.isFinite(Number(seed)) && seed !== undefined ? Number(seed) : rnd();
+  const score = mode === 'melody' ? 'melody' : 'full';
+  const text = { clip: ['1', 1], style: String(style || ''), lyrics: String(lyrics || (reference ? '' : '[Instrumental]')) };
+  const workflow = {
+    1: n('CheckpointLoaderSimple', { ckpt_name: env.COMFY_AUDIO_CHECKPOINT || 'yue2_3b_bf16.safetensors' }),
+    3: n('YuE2GenerateMusic', { ...text, abc: ['2', 0], seed: s, mode: score,
+      max_duration: Math.min(300, Math.max(10, Number(duration) || 120)), temperature: 1, top_p: 0.95, top_k: 100, repetition_penalty: 1.2 }),
+    4: n('EmptyYuE2LatentAudio', { seconds: ['3', 1], batch_size: 1 }),
+    5: n('KSampler', { model: ['1', 0], positive: ['3', 0], negative: ['3', 0], latent_image: ['4', 0], seed: s,
+      steps: 32, cfg: 1, sampler_name: 'dpm_2', scheduler: 'sgm_uniform', denoise: 1 }),
+    6: n('VAEDecodeAudio', { samples: ['5', 0], vae: ['1', 2] }),
+    7: n('SoulChatSendAudio', { audio: ['6', 0], format: kind })
+  };
+  if (reference) {                                        // cover: the score comes from the reference track
+    const name = path.basename(decodeURIComponent(String(reference).replace(/^chat-audio:/, '')));
+    const file = ['reference', 'output'].map(d => path.join(AUDIO, d, name)).find(f => fs.existsSync(f));
+    if (!file) throw new Error('no such audio file: ' + name + '. The user has to attach it to a message.');
+    workflow[2] = n('SheetSage2AudioToABC', { audio_encoder: ['8', 0], audio: ['9', 0], mode: score });
+    workflow[8] = n('AudioEncoderLoader', { audio_encoder_name: env.COMFY_AUDIO_ENCODER || 'sheetsage2_bf16.safetensors' });
+    workflow[9] = n('SoulChatLoadAudio', { data: fs.readFileSync(file).toString('base64') });
+  } else {
+    workflow[2] = n('YuE2GenerateABC', { ...text, seed: s, mode: score, max_abc_tokens: 8192, temperature: 0.7,
+      top_p: 0.9, top_k: 30, repetition_penalty: 1.005, penalty_window: 100 });
+  }
+  const [data] = await runTask(base, workflow, signal, 1750000,
+    b => b.readUInt32BE(0) === 7001 ? b.subarray(4) : null);
+  const name = `SoulChat_${Date.now()}.${kind}`;
+  fs.mkdirSync(path.join(AUDIO, 'output'), { recursive: true });
+  fs.writeFileSync(path.join(AUDIO, 'output', name), data);
+  return `Track saved: ${path.join(AUDIO, 'output', name)} (seed ${s}) chat-audio:${encodeURIComponent('output/' + name)}`;
+}
+
 const LIST = { name: 'list_models', description: 'List the image models (checkpoints) ComfyUI has right now.',
   inputSchema: { type: 'object', properties: {} } };
 
@@ -66,24 +133,53 @@ async function drawPrivate(base, workflow, kind, signal) {
   const info = await (await fetch(base + '/object_info/SaveImageWebsocket')).json();
   if (!info.SaveImageWebsocket) throw new Error('this ComfyUI has no SaveImageWebsocket node; nothing was drawn. COMFY_PRIVATE=0 draws with ordinary files');
   workflow[7] = { class_type: 'SaveImageWebsocket', inputs: { images: ['6', 0] } };
+  const pictures = await runTask(base, workflow, signal, 280000, (b, node) => {
+    // 4 bytes event, 4 bytes picture format, the PNG
+    return node === '7' && b.readUInt32BE(0) === 1 && b.readUInt32BE(4) === 2 ? b.subarray(8) : null;
+  });
+  return savePictures(pictures, kind);
+}
 
+let batching = 0;                       // inside a batch the ComfyUI models stay loaded
+const freeComfy = url => post(url + '/free', { unload_models: true, free_memory: true }).catch(() => {});
+// many pictures or tracks in one call, without the chat model in between
+async function batch(make, input, signal) {
+  if (!Array.isArray(input.items) || !input.items.length) return make(input, signal);
+  if (input.items.length > 20) throw new Error('at most 20 items in one call');
+  const { items, ...common } = input, done = [];
+  batching++;
+  try {
+    for (const [i, item] of items.entries()) {
+      if (signal.aborted) break;
+      try { done.push(`${i + 1}. ${await make({ ...common, ...item }, signal)}`); }
+      catch (e) { done.push(`${i + 1}. FAILED: ${e.message}`); }
+    }
+  } finally {
+    batching--;
+    await Promise.all(URLS.map(freeComfy));
+  }
+  return done.join('\n');
+}
+
+// runs a workflow and collects what it sends over the websocket; nothing stays in ComfyUI's history
+async function runTask(base, workflow, signal, ms, take) {
   const clientId = require('crypto').randomUUID();
   const ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws?clientId=${clientId}`);
   ws.binaryType = 'arraybuffer';
   let id, timer, stopped;                              // stopped: ComfyUI has let go of the task
   const released = new Promise(ok => { stopped = ok; });
-  const pictures = [];
+  const received = [];
   try {
     await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(new Error('no websocket connection to ComfyUI')); });
     const finished = new Promise((ok, no) => {
       let node = null;
       signal.addEventListener('abort', () => no(new Error('cancelled')));
-      timer = setTimeout(() => no(new Error('drawing took too long and was stopped')), 280000);
+      timer = setTimeout(() => no(new Error('it took too long and was stopped')), ms);
       ws.onclose = () => no(new Error('ComfyUI closed the connection'));
       ws.onmessage = e => {
-        if (typeof e.data !== 'string') {                  // 4 bytes event, 4 bytes format, picture
-          const b = Buffer.from(e.data);
-          if (node === '7' && b.readUInt32BE(0) === 1 && b.readUInt32BE(4) === 2) pictures.push(b.subarray(8));
+        if (typeof e.data !== 'string') {
+          const part = take(Buffer.from(e.data), node);
+          if (part) received.push(part);
           return;
         }
         const { type, data } = JSON.parse(e.data);
@@ -106,14 +202,17 @@ async function drawPrivate(base, workflow, kind, signal) {
       await sleep(500);
       throw e;
     }
-    if (!pictures.length) throw new Error('ComfyUI sent no picture');
+    if (!received.length) throw new Error('ComfyUI sent no result');
+    return received;
   } finally {
     clearTimeout(timer);
     ws.close();
     if (id) await post(base + '/history', { delete: [id] }).catch(() => {});
-    await post(base + '/free', { unload_models: true, free_memory: true }).catch(() => {});
+    if (!batching) await freeComfy(base);
   }
+}
 
+function savePictures(pictures, kind) {
   const fs = require('fs'), path = require('path');
   fs.mkdirSync(IMAGES, { recursive: true });
   return pictures.map((png, i) => {
@@ -238,12 +337,14 @@ input.on('line', async line => {
   if (m.method === 'initialize') return reply(m.id, { result: { protocolVersion: m.params.protocolVersion,
     capabilities: { tools: {} }, serverInfo: { name: 'comfy-image', version: '1.0' } } });
   if (m.method === 'ping') return reply(m.id, { result: {} });
-  if (m.method === 'tools/list') return reply(m.id, { result: { tools: [TOOL, LIST] } });
+  if (m.method === 'tools/list') return reply(m.id, { result: { tools: [TOOL, LIST, AUDIO_TOOL] } });
   if (m.method !== 'tools/call') return reply(m.id, { error: { code: -32601, message: 'not supported' } });
   const control = new AbortController();
   running.set(m.id, control);
   try {
-    const text = m.params.name === 'list_models' ? await listModels() : await draw(m.params.arguments || {}, control.signal);
+    const input = m.params.arguments || {};
+    const text = m.params.name === 'list_models' ? await listModels()
+      : await batch(m.params.name === 'generate_audio' ? audio : draw, input, control.signal);
     if (!control.signal.aborted) reply(m.id, { result: { content: [{ type: 'text', text }] } });
   } catch (e) {
     if (!control.signal.aborted) reply(m.id, { result: { isError: true, content: [{ type: 'text', text: e.message }] } });

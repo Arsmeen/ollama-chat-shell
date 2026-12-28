@@ -1,5 +1,7 @@
 # Drawing pictures in ComfyUI: choosing the model and settings
 
+Several pictures: prepare all of them first, then make ONE call with "items" (a list of parameter objects, at most 20). Never call the tool once per item: every call reloads the models.
+
 Always get the current list of models with comfy__list_models. The list below is only a hint about styles (as of 2026-12-26, judged by the file names).
 Pass the model to comfy__generate_image as the checkpoint parameter. Unless the user asks for another one, leave it out (novaAnimeXL_ilV190 is used).
 

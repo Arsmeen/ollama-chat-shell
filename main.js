@@ -34,6 +34,31 @@ app.on('will-quit', () => {
       { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }).unref();
   } catch (e) { console.warn('[forget-shares]', e.message); }
 });
+/* ---------- audio files of the chat: chat_history/audio/reference and /output ---------- */
+const audioDir = () => path.resolve(cfg.history_dir || './chat_history', 'audio');
+process.env.SOULCHAT_AUDIO = audioDir();                          // for comfy-image.js
+const audioFile = url => {                                        // chat-audio:<folder>%2F<name>
+  const [dir, name] = decodeURIComponent(url.slice('chat-audio:'.length)).split('/');
+  if (!['reference', 'output'].includes(dir) || !name) throw new Error('not a chat audio file');
+  return path.join(audioDir(), dir, path.basename(name));
+};
+ipcMain.handle('audio:attach', async (_e, { name, data }) => {
+  const clean = path.basename(String(name)).replace(/[^\p{L}\p{N}._-]+/gu, '_');
+  const buf = Buffer.from(data, 'base64'), dir = path.join(audioDir(), 'reference');
+  fs.mkdirSync(dir, { recursive: true });
+  let file = path.join(dir, clean);
+  if (fs.existsSync(file) && !fs.readFileSync(file).equals(buf)) file = path.join(dir, `${Date.now()}_${clean}`);
+  fs.writeFileSync(file, buf);
+  return 'chat-audio:' + encodeURIComponent('reference/' + path.basename(file)).replace(/_/g, '%5F');
+});
+ipcMain.handle('audio:get', (_e, url) => fs.promises.readFile(audioFile(url)));
+ipcMain.handle('audio:save', async (e, url) => {
+  const { dialog } = require('electron');
+  const from = audioFile(url);
+  const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender),
+    { defaultPath: path.join(app.getPath('music'), path.basename(from)) });
+  if (!r.canceled && r.filePath) await fs.promises.copyFile(from, r.filePath);
+});
 configureOllama(cfg);   // server address from ollama_host / ollama_port (defaults: 127.0.0.1:11434)
 
 /* ---------- parser rules (parser-rules.json) ---------- */

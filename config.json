@@ -7,6 +7,7 @@
   "model": "qwen4:35b-a3b-q4_K_M",
   "keep_alive": "30m",
   "num_ctx": 131072,
+  "free_vram_for_tools": true,
   "model_options": {"repeat_penalty": 1.1, "num_predict": 16000},
   "thought_levels": ["none", null, "high"],
   "log_packets": false,
