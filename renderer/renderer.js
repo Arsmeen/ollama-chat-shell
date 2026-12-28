@@ -556,7 +556,7 @@ function simpleMarkdownToHtml(md) {
 /* ---------- code frame navigation (▲ ▼ in the frame header) ---------- */
 // An arrow that leads nowhere (first frame has no ▲, last frame has no ▼) is hidden.
 function updateCodeNav(root){
-  const boxes = [...root.querySelectorAll('.code-box')];
+  const boxes = [...root.querySelectorAll('.code-box:not(.tool-info)')];
   boxes.forEach((b, i) => {
     const up = b.querySelector('.code-nav-btn[data-dir="-1"]');
     const dn = b.querySelector('.code-nav-btn[data-dir="1"]');
@@ -570,7 +570,7 @@ chat.addEventListener('click', e => {
   const btn = e.target.closest('.code-nav-btn');
   if(!btn) return;
   const box   = btn.closest('.code-box');
-  const boxes = [...box.closest('.msg').querySelectorAll('.code-box')];
+  const boxes = [...box.closest('.msg').querySelectorAll('.code-box:not(.tool-info)')];
   const target = boxes[boxes.indexOf(box) + Number(btn.dataset.dir)];
   if(!target) return;
   target.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -888,7 +888,7 @@ chat.addEventListener('load', late, true);             // pictures and emoji ima
 window.api.onChunk(t => {
   if (streamDiv && generating){
     streamDiv.rawText = (streamDiv.rawText || '') + t;   // players and pictures replace text on screen
-    streamDiv.textContent = streamDiv.rawText;
+    streamDiv.textContent = streamDiv.rawText.replace(/^(~{4,})tool-[\w-]+\n[\s\S]*?\n\1[ \t]*(?:\n|$)/gm, '');
     follow();                               // only if the user has not scrolled up
   }
 });
@@ -912,7 +912,8 @@ function ding(){
 window.api.onDone(whole => {
   generating=false; lastSent=null; setSendButton();
   if(!streamDiv) return;
-  if(fullCfg?.tool_done_sound !== false && /^`🔧 /m.test(streamDiv.rawText || '')) ding();
+  if(fullCfg?.tool_done_sound !== false && /^`🔧 /m.test(streamDiv.rawText || ''))
+    window.api.isAway().then(away => { if(away) ding(); });     // in the tray or not in focus
   // drawn again from the raw text; "whole" = the reply with its thoughts joined into one block
   if(whole || streamDiv.rawText) streamDiv.textContent = whole || streamDiv.rawText;
   enhanceCodeBlocks(streamDiv);
@@ -1160,6 +1161,8 @@ function showMatch(i){
 
   const hidden = el.closest('.thought-box.collapsed');   // the match is inside collapsed thoughts: open them
   if(hidden) hidden.classList.remove('collapsed');
+  const info = el.closest('.tool-group');
+  if(info) showInfo(info, true);
 
   el.scrollIntoView({ block: 'nearest', inline: 'nearest' });   // nested scrollers (wide code, tables)
   const rect = r.getBoundingClientRect(), box = chat.getBoundingClientRect();
@@ -1403,7 +1406,9 @@ function picture(url){
     if(img.classList.toggle('big')) bigPictures.add(url);
     else { bigPictures.delete(url); img.classList.remove('shown'); shownPictures.delete(url); }
   };
-  img.onerror = () => { box.textContent = '🖼 picture is not available (is ComfyUI running?)'; };
+  img.onerror = () => {
+    box.replaceChildren('🖼 picture is not available (is ComfyUI running?)', ...box.querySelectorAll('.gen-info'));
+  };
   box.append(img,
     pictureButton('gen-btn gen-save', 'Save picture as…', ICON_SAVE,
       () => window.api.savePicture(url).catch(e => console.warn('[picture]', e.message))),
@@ -1429,7 +1434,7 @@ function player(url){
     audio.src = URL.createObjectURL(new Blob([data], { type }));
   }).catch(() => {
     title.textContent = name + ' (file not found)';
-    box.querySelectorAll('audio, button').forEach(x => x.remove());
+    box.querySelectorAll('audio, button:not(.gen-info)').forEach(x => x.remove());
   });
   const attach = () => { if(!files.some(f => f.audio === url)) files.push({ name, audio: url }); refreshBar(); input.focus(); };
   box.append(title, audio,
@@ -1550,6 +1555,52 @@ function showPictures(){
     if(m && !walker.currentNode.parentElement.closest('.user, .code-box')) found.push([walker.currentNode, m[1]]);
   }
   for(const [node, url] of found) node.replaceWith(picture(url));
+  linkToolInfo();
+}
+
+/* ---------- prompts and settings: hidden under their picture or track, opened by its ⓘ button ---------- */
+// The frames of one result start with "settings", which names the file ("file: …").
+const ICON_INFO = 'M8 2a6 6 0 1 0 0 12A6 6 0 1 0 8 2M8 7.500V11M8 5v.100';
+const openInfo = new Set();                 // addresses whose frames are open, kept through redraws
+
+function showInfo(group, on){
+  group.hidden = !on;
+  if(on) openInfo.add(group.dataset.url); else openInfo.delete(group.dataset.url);
+}
+function linkToolInfo(){
+  for(const msg of chat.querySelectorAll('.msg.assistant')){
+    const frames = [...msg.querySelectorAll(':scope > .tool-info')];
+    if(!frames.length) continue;
+    const media = [...msg.querySelectorAll('.gen-img, .gen-audio audio')];
+    let group = null;
+    for(const frame of frames){
+      if(frame.querySelector('code').classList.contains('language-tool-settings')){
+        group = null;
+        const file = /^file: (.+)$/m.exec(frame.querySelector('code').textContent)?.[1].trim();
+        const item = file && media.find(m => mediaName(m.dataset.url) === file);
+        if(item){
+          const box = item.closest('.gen-box, .gen-audio');
+          let holder = box;
+          while(holder.parentElement !== msg) holder = holder.parentElement;
+          group = document.createElement('div');
+          group.className = 'tool-group';
+          group.dataset.url = item.dataset.url;
+          group.hidden = !openInfo.has(item.dataset.url);
+          holder.after(group);
+          addInfoButton(box, group);
+        }
+      }
+      if(group) group.appendChild(frame);       // a frame without its file stays in sight
+    }
+  }
+}
+const mediaName = url => url.startsWith('chat-audio:')
+  ? decodeURIComponent(url.slice(11)).split('/').pop() : pictureName(url);
+
+function addInfoButton(box, group){
+  box.querySelector('.gen-info')?.remove();
+  box.appendChild(pictureButton('gen-btn gen-info', 'Show or hide prompts and settings', ICON_INFO,
+    () => showInfo(group, group.hidden)));
 }
 new MutationObserver(showPictures).observe(chat, { childList:true, subtree:true, characterData:true });
 window.api.onNotice(async text => {

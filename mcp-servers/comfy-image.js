@@ -367,8 +367,8 @@ async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, f
       : { class_type: kind === 'png' ? 'SaveImage' : 'PreviewImage', inputs: { images: ['6', 0], ...(kind === 'png' && { filename_prefix: baseName(filename) }) } }
   };
   addSecondPass(workflow, size(width), size(height), base_size);
-  const report = result => {
-    show('settings', settings({ type: 'text2image', file: /\(file name: ([^\n]*)\) chat-image:/.exec(result)?.[1],
+  const report = (result, saved = /\(file name: ([^\n]*)\) chat-image:/.exec(result)?.[1]) => {
+    show('settings', settings({ type: 'text2image', file: saved,
       size: `${size(width)}x${size(height)}`,
       second_pass: workflow[11] ? `composed at ${workflow[4].inputs.width}x${workflow[4].inputs.height}, denoise ${workflow[11].inputs.denoise}` : undefined,
       seed: used.seed, steps: used.steps, cfg: used.cfg, sampler: 'euler_ancestral / normal', checkpoint: ckpt,
@@ -399,7 +399,7 @@ async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, f
     await fetch(base + '/free', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ unload_models: true, free_memory: true }) }).catch(() => {});
     return report('Picture saved in the ComfyUI output folder: ' +
-      files.map(f => `${f.filename} (${base}/view?${new URLSearchParams(f)})`).join(', ') + note);
+      files.map(f => `${f.filename} (${base}/view?${new URLSearchParams(f)})`).join(', ') + note, files[0].filename);
   }
   await stopTask(base, prompt_id);
   return 'Stopped: it took too long. Nothing to show.  The picture will appear in the ComfyUI output folder.';

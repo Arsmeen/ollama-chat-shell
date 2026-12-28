@@ -180,9 +180,9 @@ The model may set `filename`, `max_duration` (10-900, default 120), `seed`, `ste
 
 ## Tool frames, players and sound
 
-After `generate_image` / `generate_audio` the reply shows frames with the prompts and the settings actually used (with **copy**). They are saved in the history but not sent back to the model. For other MCP servers: a text content with `"annotations": { "audience": ["user"] }` is shown the same way (`_meta["soulchat/label"]` names the frame).
+Every picture and track made by `generate_image` / `generate_audio` has an **ⓘ** button next to Save and Attach: it opens frames with the prompts and the settings actually used (with **copy**), hidden by default. They are saved in the history but not sent back to the model. For other MCP servers: a text content with `"annotations": { "audience": ["user"] }` is shown the same way (`_meta["soulchat/label"]` names the frame).
 
-While something sounds, a pause button appears above the panel arrow, and for music also a loop box that plays all tracks of the chat one after another and a button that scrolls to the playing track. All players share one volume. The tray menu (Play / Pause / Stop) works with the speech or the music, whichever was started last. A bell rings when a reply that used tools is finished (`"tool_done_sound": false` in config.json turns it off).
+While something sounds, a pause button appears above the panel arrow, and for music also a loop box that plays all tracks of the chat one after another and a button that scrolls to the playing track. All players share one volume. The tray menu (Play / Pause / Stop) works with the speech or the music, whichever was started last. A bell rings when a reply that used tools is finished while the window is in the tray, minimized or not in focus (`"tool_done_sound": false` in config.json turns it off).
 
 ## Video memory and batches
 

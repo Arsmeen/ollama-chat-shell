@@ -374,6 +374,7 @@ app.whenReady().then(() => {
 
 /* ---------- IPC ---------- */
 ipcMain.handle('ollama:check', prepare);
+ipcMain.handle('window:away', () => !win.isVisible() || win.isMinimized() || !win.isFocused());
 
 let currentStream = null;          // the reply that is being generated right now
 

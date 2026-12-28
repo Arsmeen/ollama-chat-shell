@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('api', {
   send : data => ipcRenderer.invoke('chat:send', data),
   check:     () => ipcRenderer.invoke('ollama:check'),
+  isAway:      () => ipcRenderer.invoke('window:away'),    // hidden, minimized or not in focus
   modelState:  () => ipcRenderer.invoke('model:state'),    // -> { loaded, task }
   modelLoad:   () => ipcRenderer.invoke('model:load'),
   modelUnload: () => ipcRenderer.invoke('model:unload'),
