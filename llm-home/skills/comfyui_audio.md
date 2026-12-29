@@ -7,6 +7,7 @@ Parameters:
 - lyrics: in the language the user wants (not only English), with section tags [Verse], [Chorus], [Bridge], [Instrumental], [Outro]. Only the words to be sung. For music without voice pass only [Instrumental].
 - reference: file name of an attached or earlier made track ("[audio file: name]" in the chat), for a cover. Copy the name exactly.
 - filename: give every track a meaningful one, without extension, like "Author-SongName". If it is taken, a number is added.
+- For a cover, look at the length of the reference with file_info first and give max_duration a bit more than it.
 - max_duration: upper limit in seconds, 10 to 900, default 120. The song may end earlier. For a full song or a cover of a long track give 240-360 or more; too small cuts the end off.
 - seed: repeat a result while changing only the style. mode: "melody" for a cover that should move further from the original chords. format: mp3 or flac.
 - Only when the user asks: steps (32), cfg (1), temperature (1), top_p (0.95), top_k (100), repetition_penalty (1.2), cfg_scale (1), score_max_tokens (8192, raise it if a very long song breaks off).

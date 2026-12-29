@@ -60,6 +60,9 @@ ipcMain.handle('audio:save', async (e, url) => {
     { defaultPath: path.join(app.getPath('music'), path.basename(from)) });
   if (!r.canceled && r.filePath) await fs.promises.copyFile(from, r.filePath);
 });
+const apps = require('./lib/tools/apps.js');
+apps.configure(cfg.apps);                    // programs the model may start and look at
+app.whenReady().then(() => apps.autostart());
 configureOllama(cfg);   // server address from ollama_host / ollama_port (defaults: 127.0.0.1:11434)
 
 /* ---------- parser rules (parser-rules.json) ---------- */

@@ -92,6 +92,38 @@ Ollama sends thoughts in a field of their own (`reasoning` / `thinking`). The fi
 
 The **Load** / **Unload** buttons under **−** / **+** put the chat model into memory or free it without stopping Ollama. They are off while a reply is being written; a message sent to an unloaded model loads it by itself.
 
+## File information
+
+The tool `file_info` gives size, creation and modification time, the duration of audio (mp3, wav, flac, ogg, opus, m4a) and the size of pictures. It follows the same folder access rules as reading; tracks of the chat can be named without a path.
+
+## Protected folders
+
+`"blocked_folders"` in tools.json lists folders the file tools and the Docker sandbox never open, even with access given earlier. An entry means the folder and the files right in it; its subfolders work as usual (access is asked). `Windows` = a folder of this name anywhere, `*:\\` = any drive root, `%APPDATA%` = that folder, `*` = one folder name, a trailing `\\**` = everything below too. home_dir is never blocked. **Not covered:** `run_command` with `command_sandbox: "free"` and MCP servers of other programs.
+
+## Programs and screenshots
+
+`"apps"` in config.json: `path` (in JSON write `\\` or `/`), optional `args`, `process` (name of the running process if it differs from the file), `screenshot: true` (its windows may be captured), `autostart: true` (start with the chat). The model can only choose a name from this list (`start_app`). `screenshot` captures any monitor or a window of an allowed program into `chat_history/screens/<date>/`; the model needs vision. Both are switched on in tools.json `"enabled"`; `"screenshot_sound"` rings when a screenshot is taken while the window is not in focus. Pictures that MCP servers return are shown to the model too.
+
+**Started when needed:** `needed_by: ["web"]` (the web tools) or `["comfy"]` (an MCP server's name) together with `port` or `url` (how to tell that it is ready) starts the program before such a tool runs, without a question. `wait_for` = a line of its output to wait for, `wait_sec` = how long at most (240), `cwd` = its folder. `hidden: true` starts it without a window; such a program ends together with the chat. Cancel while it is starting stops it.
+
+Comfy Desktop has no headless mode, so the `comfy` entry runs the ComfyUI server itself with the Python of your installation. Take the command line from the running one (PowerShell), then close Comfy Desktop's instance: `Get-CimInstance Win32_Process -Filter "name='python.exe'" | ? CommandLine -match 'main.py' | % CommandLine`. The first part is `path`, the rest goes into `args` one by one. ComfyUI on port 8000 would collide with Unreal's MCP server.
+
+## Blender and Unreal Engine (MCP)
+
+Both are in tools.json with `"enabled": false`: set `true` for the one you use. **Their tools run any code in the program with your rights** (they can delete files past the recycle bin and ignore protected folders), so keep confirmations on. Cancel tells the server, but code already running inside the program may finish.
+
+**Blender** (official Blender Lab MCP, Blender 5.1+):
+1. Install [uv](https://docs.astral.sh/uv/) and Git, restart the chat.
+2. In Blender: Preferences -> System: allow online access; Get Extensions -> Repositories -> add `https://lab.blender.org/`, install **MCP**, check that its server is running (localhost:9876). See [the page](https://www.blender.org/lab/mcp-server/).
+3. Once, in a console (the first download is longer than the chat waits): `uvx --python 3.11 --from "git+https://projects.blender.org/lab/blender_mcp.git@2cea8d566dde07fbac28a61d698909d69724e853#subdirectory=mcp" blender-mcp --help`
+
+**Unreal Engine 5.8 / 5.9** ([Unreal MCP](https://dev.epicgames.com/documentation/unreal-engine/unreal-mcp-in-unreal-editor), experimental):
+1. Edit -> Plugins: enable **Unreal MCP** and **All Toolsets**, restart the editor.
+2. Editor Preferences -> Agentic Workflows -> Model Context Protocol: **Auto Start Server** on (`http://127.0.0.1:8000/mcp`).
+3. Open a project: without one the server is not there. To start it with a project, put the .uproject path into `args`.
+
+The chat reconnects to an HTTP server with the next message. HTTP MCP servers must be on this computer (`127.0.0.1` / `localhost`).
+
 ## System prompt from files
 
 `system_prompt` is a string or a list: `["Your role is an assistant", "file:personality.md", "formatting.txt"]`. Files are plain text, looked up next to config.json (or by full path), joined in the list order. The chat shows which files were read.

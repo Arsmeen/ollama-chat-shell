@@ -305,8 +305,12 @@ body.pinned #chat{padding-right:52px;}
 body.blur .gen-img:not(.shown){filter:blur(18px);cursor:pointer;}
 .gen-box{display:block;overflow:hidden;width:fit-content;max-width:100%;border-radius:6px;}
 .gen-box{position:relative;}
-.gen-save{right:40px;}
-.gen-box .gen-info{right:74px;}
+.gen-box .gen-save{right:74px;}
+.gen-box .gen-attach{right:40px;}
+.gen-box .gen-info{right:6px;}
+.msg:has(.gen-audio){width:90%;}
+.inline-code:has(> .gen-audio){display:block;width:100%;}
+.tool-group > .inline-code{display:block;width:fit-content;}
 .tool-group{white-space:normal;}
 .tool-group[hidden]{display:none;}
 .tool-info .code-nav{display:none;}
@@ -320,7 +324,7 @@ body.blur .gen-img:not(.shown){filter:blur(18px);cursor:pointer;}
 /* room for all three dots at any chat font size (ch follows the font) */
 .typing::after{width:3ch;white-space:nowrap;overflow-wrap:normal;word-break:normal;}
 .char-count{white-space:nowrap;}
-.gen-audio{display:flex;flex-wrap:wrap;align-items:center;gap:4px;max-width:340px;white-space:normal;}
+.gen-audio{display:flex;flex-wrap:wrap;align-items:center;gap:4px;width:100%;white-space:normal;}
 .gen-audio > span{width:100%;font-size:0.9em;}
 .gen-audio audio{flex:1;min-width:180px;height:32px;}
 .gen-audio .gen-btn{position:static;}

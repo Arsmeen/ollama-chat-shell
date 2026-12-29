@@ -909,6 +909,8 @@ function ding(){
   }
 }
 
+window.api.onToolDing(() => ding());
+
 window.api.onDone(whole => {
   generating=false; lastSent=null; setSendButton();
   if(!streamDiv) return;
@@ -1572,8 +1574,14 @@ function linkToolInfo(){
     const frames = [...msg.querySelectorAll(':scope > .tool-info')];
     if(!frames.length) continue;
     const media = [...msg.querySelectorAll('.gen-img, .gen-audio audio')];
-    let group = null;
-    for(const frame of frames){
+    let group = null, calls = [];             // "🔧 …__generate_…" lines waiting for their result
+    for(const frame of [...msg.children]){
+      if(!frame.classList.contains('tool-info')){
+        const line = frame.matches('span.inline-code') ? frame.textContent : '';
+        if(/^\s*(?:🔧)?\s*[\w-]+__generate_(?:image|audio)\b/.test(line)) calls.push(frame);
+        if(line.includes('⚠️') || frame.querySelector?.('img.emoji[alt="⚠️"]')) calls = [];       // that call failed
+        continue;
+      }
       if(frame.querySelector('code').classList.contains('language-tool-settings')){
         group = null;
         const file = /^file: (.+)$/m.exec(frame.querySelector('code').textContent)?.[1].trim();
@@ -1587,6 +1595,8 @@ function linkToolInfo(){
           group.dataset.url = item.dataset.url;
           group.hidden = !openInfo.has(item.dataset.url);
           holder.after(group);
+          group.append(...calls);
+          calls = [];
           addInfoButton(box, group);
         }
       }
