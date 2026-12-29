@@ -10,6 +10,7 @@
   "free_vram_for_tools": true,
   "tool_done_sound": true,
   "apps": {
+    "ollama": { "path": "%LOCALAPPDATA%/Programs/Ollama/ollama.exe", "env": {"OLLAMA_MODELS": "C:/path/to/ollamamodelsfolder"}, "args": ["serve"], "hidden": true, "needed_by": ["ollama"], "url": "http://127.0.0.1:11434/api/version", "wait_sec": 60 },
     "tor": { "path": "C:/path/to/tor/tor.exe", "hidden": true, "needed_by": ["web"], "port": 9050, "wait_for": "Bootstrapped 100%" },
     "comfy": { "path": "C:/path/to/standalone-env/python.exe", "args": ["-s", "C:/path/to/ComfyUI/main.py", "--port", "8188", "--disable-auto-launch"], "hidden": true, "needed_by": ["comfy"], "url": "http://127.0.0.1:8188/system_stats" },
     "comfy_desktop": { "path": "C:/path/to/Comfy Desktop.exe", "screenshot": true },

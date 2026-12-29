@@ -909,7 +909,23 @@ function ding(){
   }
 }
 
-window.api.onToolDing(() => ding());
+// a camera shutter: two short bursts of noise, the second one a little duller
+function shutter(){
+  bellContext ??= new AudioContext();
+  bellContext.resume();
+  const t = bellContext.currentTime, rate = bellContext.sampleRate;
+  for(const [delay, seconds, freq, level] of [[0, 0.035, 3500, 0.9], [0.11, 0.06, 1800, 0.7]]){
+    const buffer = bellContext.createBuffer(1, Math.ceil(rate * seconds), rate), data = buffer.getChannelData(0);
+    for(let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length) ** 3;
+    const noise = bellContext.createBufferSource(), filter = bellContext.createBiquadFilter(), gain = bellContext.createGain();
+    noise.buffer = buffer;
+    filter.type = 'bandpass'; filter.frequency.value = freq; filter.Q.value = 0.8;
+    gain.gain.value = level * curVolume;
+    noise.connect(filter).connect(gain).connect(bellContext.destination);
+    noise.start(t + delay);
+  }
+}
+window.api.onShutter(shutter);
 
 window.api.onDone(whole => {
   generating=false; lastSent=null; setSendButton();

@@ -106,6 +106,8 @@ The tool `file_info` gives size, creation and modification time, the duration of
 
 **Started when needed:** `needed_by: ["web"]` (the web tools) or `["comfy"]` (an MCP server's name) together with `port` or `url` (how to tell that it is ready) starts the program before such a tool runs, without a question. `wait_for` = a line of its output to wait for, `wait_sec` = how long at most (240), `cwd` = its folder. `hidden: true` starts it without a window; such a program ends together with the chat. Cancel while it is starting stops it.
 
+**Ollama:** the `ollama` entry (`needed_by: ["ollama"]`) runs `ollama serve` without a window when the chat starts and nothing answers, so the Ollama app and its window are not needed; it ends together with the chat. Settings made in the Ollama app (e.g. the models folder) are not used then: set them as environment variables (`OLLAMA_MODELS`, or `"env"` in the entry). `path` may use `%VARIABLES%`.
+
 Comfy Desktop has no headless mode, so the `comfy` entry runs the ComfyUI server itself with the Python of your installation. Take the command line from the running one (PowerShell), then close Comfy Desktop's instance: `Get-CimInstance Win32_Process -Filter "name='python.exe'" | ? CommandLine -match 'main.py' | % CommandLine`. The first part is `path`, the rest goes into `args` one by one. ComfyUI on port 8000 would collide with Unreal's MCP server.
 
 ## Blender and Unreal Engine (MCP)

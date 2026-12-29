@@ -346,6 +346,8 @@ function prepare() {
 }
 
 async function doPrepare() {
+  // start Ollama ("needed_by": ["ollama"] in config.json), if it is not running
+  await apps.ensure('ollama').catch(e => console.warn('[ollama]', e.message));
   if (!(await isServerUp())) { send('ollama:offline', getBaseUrl()); return; }
   let ismodel;
   try {
@@ -393,7 +395,7 @@ async function changeModel(task, run) {
   return modelState();
 }
 ipcMain.handle('model:state', modelState);
-ipcMain.handle('model:load', () => changeModel('loading', () => load(cfg.model)));
+ipcMain.handle('model:load', () => changeModel('loading', async () => { await apps.ensure('ollama'); await load(cfg.model); }));
 ipcMain.handle('model:unload', () => changeModel('unloading', () => unload(cfg.model)));
 
 // Cancel: closes the connection to Ollama (generation stops) and drops the reply:
@@ -475,6 +477,7 @@ ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
   });
   stream.on('error', e => {
     if (currentStream === stream) currentStream = null;
+    apps.ensure('ollama').catch(err => console.warn('[ollama]', err.message));   // it may have crashed
     isGenerating = false;
     setTrayFlag('writing', false);
     setTrayFlag('waiting', false);
