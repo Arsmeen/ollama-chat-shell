@@ -43,7 +43,7 @@ const parserRulesReady = window.appConfig.getParserRules()
 
 let streamDiv=null, files=[];  // files = [{name,data}]
 let generating=false;          // a reply is being generated: Send works as Cancel
-let lastSent=null;             // what was sent last (to put it back into the input on Cancel)
+let running=null;              // the message being answered (to put it back on Cancel)
 let codeFiles = []; 
 let maxMsgs=0;
 
@@ -717,6 +717,7 @@ function trim(){
 }
 function refreshBar(){
   bar.innerHTML='';
+  queueMicrotask(paintSend);
   if(!files.length && !codeFiles.length){ bar.style.display='none'; return; }
   bar.style.display='flex';
   files.forEach((f,i)=>{
@@ -757,7 +758,7 @@ window.api.onHist(async arr => {
   if(chat.firstChild && chat.firstChild.className && chat.firstChild.className.includes('system') && chat.firstChild.textContent.includes('Initializing')) {
     chat.removeChild(chat.firstChild);
   }
-  arr.forEach(e=>{ add(e.user,'user'); add(e.ai,'assistant'); });
+  arr.forEach(e=>{ const u = add(e.user,'user'); markPair(u, add(e.ai,'assistant'), e.ts); });
   setTimeout(()=>{
     renderEmoji(chat);
     trim();
@@ -787,61 +788,171 @@ unloadB.onclick = () => { model.task = 'unloading'; paintModel(); askModel(windo
 // the model can leave memory by itself (keep_alive) or be loaded by a message: keep looking
 setInterval(refreshModel, 3000);
 
+/* ---------- message queue ----------
+ * What is sent while a reply is being written waits in a queue. Every message has a bubble above
+ * the input: the one being answered, the waiting ones and the draft. A click opens it in the input.
+ */
+const queueBar = document.getElementById('queueBar');
+let queue = [];                // waiting: {id, input, files, codeFiles, reasoning}
+let view = 'draft';            // what the input shows: 'draft' | 'running' | id of a waiting one
+let draft = { input: '', files: [], codeFiles: [] };       // the draft while something else is shown
+let paused = false;            // after Cancel or an error nothing is sent by itself
+let nextId = 1;
+
+const snapshot = () => ({ input: input.value, files: [...files], codeFiles: [...codeFiles] });
+const sendable = box => !!(box.input.trim() || box.files.length);
+function fill(box){
+  input.value = box.input; files = [...box.files]; codeFiles = [...box.codeFiles];
+  refreshBar();
+}
+function setView(target, box){
+  view = target;
+  input.readOnly = target === 'running';
+  input.classList.toggle('sent', target === 'running');
+  document.body.classList.toggle('viewing-sent', target === 'running');
+  fill(box);
+}
+// edits of the shown message are kept when another one is opened
+function keep(){
+  if(view === 'draft') draft = snapshot();
+  else if(view !== 'running') Object.assign(queue.find(q => q.id === view) || {}, snapshot());
+}
+function openBubble(target){
+  if(target === view) return;
+  const box = target === 'running' ? running : target === 'draft' ? null : queue.find(q => q.id === target);
+  if(target !== 'draft' && !box) return;
+  keep();
+  setView(target, target === 'draft' ? draft : box);
+  input.focus();
+  paintSend();
+  dispatch();                    // leaving a waiting message may let the queue go on
+}
+// files are added to the draft, not to a message that is already being answered
+const leaveSent = () => { if(view === 'running') openBubble('draft'); };
+
+function paintSend(){
+  const cancel = view === 'running' || (view === 'draft' && generating && !sendable(snapshot()));
+  sendB.textContent = cancel ? 'Cancel' : 'Send';
+  sendB.classList.toggle('cancel', cancel);
+  renderQueue();
+}
 function setSendButton(){
   paintModel();
   if(!generating) setTimeout(refreshModel, 0);
-  sendB.textContent = generating ? 'Cancel' : 'Send';
-  sendB.classList.toggle('cancel', generating);
+  paintSend();
+}
+
+const BUBBLE = '<svg width="18" height="16" viewBox="0 0 18 16" fill="currentColor" aria-hidden="true"><path d="M2 1h14a1 1 0 011 1v9a1 1 0 01-1 1H8l-5 3.5V12H2a1 1 0 01-1-1V2a1 1 0 011-1z"/></svg>';
+const brief = box => {
+  const text = box.input.trim().replace(/\s+/g, ' ');
+  const more = box.files.length + box.codeFiles.length;
+  return (text.length > 80 ? text.slice(0, 80) + '…' : text || '(empty)') + (more ? ` [files: ${more}]` : '');
+};
+function renderQueue(){
+  const shown = queue.length > 0 || view !== 'draft' || (generating && sendable(snapshot()));
+  queueBar.hidden = !shown;
+  queueBar.replaceChildren();
+  if(!shown) return;
+  const bubble = (kind, id, label, box) => {
+    const b = document.createElement('button');
+    b.className = 'bubble ' + kind + (view === id ? ' open' : '');
+    b.innerHTML = BUBBLE;
+    b.title = `${label}: ${brief(view === id ? snapshot() : box)}`;
+    b.onclick = () => openBubble(id);
+    queueBar.appendChild(b);
+  };
+  if(generating && running) bubble('running', 'running', 'Being answered', running);
+  for(const q of queue){
+    bubble('queued', q.id, paused ? 'Waiting (paused)' : 'Waiting', q);
+    const x = document.createElement('button');
+    x.className = 'bubble-x'; x.textContent = '✕'; x.title = 'Remove from the queue';
+    x.onclick = () => drop(q.id);
+    queueBar.appendChild(x);
+  }
+  bubble('draft', 'draft', 'Typing now', view === 'draft' ? snapshot() : draft);
+  if(paused && queue.length){
+    const go = document.createElement('button');
+    go.className = 'bubble-go'; go.innerHTML = ICONS.play; go.title = 'Continue the queue';
+    go.onclick = () => { keep(); paused = false; setView('draft', draft); paintSend(); dispatch(); };
+    queueBar.appendChild(go);
+  }
+}
+function drop(id){
+  if(view === id) setView('draft', draft);
+  queue = queue.filter(q => q.id !== id);
+  if(!queue.length) paused = false;
+  paintSend();
+  dispatch();
+}
+
+// sends the next waiting message, unless it is open for editing
+function dispatch(){
+  if(generating || paused || !queue.length || queue[0].id === view) return;
+  start(queue.shift());
 }
 
 function send(){
-  if(generating) return;                 // Enter must not send (or cancel) while a reply is coming
-  let text = input.value.trim();
-  if(!text && !files.length) return;
+  if(view === 'running') return;
+  const box = { ...snapshot(), reasoning: +document.getElementById('reasonSel').value };
+  if(view === 'draft'){
+    if(!sendable(box)) return;           // Enter on an empty field must not cancel a reply
+    queue.push({ ...box, id: nextId++ });
+    setView('draft', { input: '', files: [], codeFiles: [] });
+  } else {                               // a waiting message was edited: back to its place
+    if(sendable(box)) Object.assign(queue.find(q => q.id === view), box);
+    else queue = queue.filter(q => q.id !== view);        // emptied = removed
+    setView('draft', draft);
+  }
+  input.scrollTop = 0; input.setSelectionRange(0, 0);
+  paused = false;
+  dispatch();
+  paintSend();
+}
 
-  const reasoning = +document.getElementById('reasonSel').value;
-
+function start(item){
+  let text = item.input.trim();
   const chatImageEmoji = '🖼️ ';
-  const pictures = files.filter(f => !f.audio), tracks = files.filter(f => f.audio);
+  const pictures = item.files.filter(f => !f.audio), tracks = item.files.filter(f => f.audio);
   if (pictures.length) {
     text = `${chatImageEmoji}${text}`;
   }
   if (tracks.length) text = [text, ...tracks.map(f => `\`🎵 ${f.audio}\``)].filter(Boolean).join('\n');
 
-  if(codeFiles.length) {
-    text = '```startcode\n' + JSON.stringify(codeFiles, null, 2) + '\n```endcode\n\n' + text;
+  if(item.codeFiles.length) {
+    text = '```startcode\n' + JSON.stringify(item.codeFiles, null, 2) + '\n```endcode\n\n' + text;
   }
 
   const userDiv = add(text||'<img>','user'); // the text is added to the chat feed here
-  lastSent = { input: input.value, files: [...files], codeFiles: [...codeFiles], userDiv };
-  input.value=''; input.scrollTop=0; input.setSelectionRange(0,0);  // ← cursor to the start
+  running = { ...item, userDiv };
 
   if(!document.body.classList.contains('pinned')) setNavOpen(false);
   stick = true;
   streamDiv=add('','assistant');
   generating=true; setSendButton();
-  window.api.send({ text, images: pictures.map(f=>f.data), reasoning });
-  files=[]; codeFiles=[]; refreshBar();
-  if (recognizing) stopRec();
+  window.api.send({ text, images: pictures.map(f=>f.data), reasoning: item.reasoning });
 }
 
-// Takes the last sent message (and the partial reply) out of the chat and puts the text
-// and the attachments back into the input, so nothing has to be retyped.
-// Used after Cancel and after a failed request.
+// Takes the message being answered (and the partial reply) out of the chat. Its text and
+// attachments return to the input; if something else is there or waiting, they go to the front
+// of the queue, which then pauses. Used after Cancel and after a failed request.
 function rollbackLastSend(){
-  const sent = lastSent;
+  const sent = running;
   if(streamDiv) streamDiv.remove();
   if(sent && sent.userDiv) sent.userDiv.remove();
-  streamDiv=null; generating=false; lastSent=null;
-  setSendButton();
+  streamDiv=null; generating=false; running=null;
+  if(view === 'running') setView('draft', draft);
 
   if(sent){
-    const typed = input.value.trim();    // something new may have been typed meanwhile
-    input.value = typed ? sent.input + '\n' + typed : sent.input;
-    files = [...sent.files, ...files];
-    codeFiles = [...sent.codeFiles, ...codeFiles];
-    refreshBar();
+    const { userDiv, ...item } = sent;
+    if(!queue.length && view === 'draft' && !sendable(snapshot())){
+      setView('draft', item);
+    } else {
+      queue.unshift(item);
+      paused = true;
+      openBubble(item.id);
+    }
   }
+  setSendButton();
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
   updateNavState();
@@ -855,7 +966,8 @@ async function cancelSend(){
   rollbackLastSend();
 }
 
-sendB.onclick = () => generating ? cancelSend() : send();
+sendB.onclick = () => sendB.classList.contains('cancel') ? cancelSend() : send();
+input.addEventListener('input', paintSend);
 /* ----- send on Enter ----- */
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) {
@@ -864,6 +976,52 @@ input.addEventListener('keydown', e => {
   }
   // If Shift+Enter — default behavior: new line
 });
+
+/* ---------- deleting a message together with its reply ---------- */
+function markPair(userDiv, reply, ts){
+  if(!ts || !userDiv) return;
+  userDiv.dataset.ts = reply.dataset.ts = ts;
+  const b = pictureButton('msg-del', 'Delete this message and its reply',
+    'M3 4.500h10M6.500 4.500V3h3v1.500M4.500 4.500l.700 8.500h5.600l.700-8.500', () => askDelete(Number(ts)));
+  userDiv.appendChild(b);
+}
+
+async function askDelete(ts){
+  if(document.getElementById('ask')) return;
+  const names = await window.api.replyFiles(ts);
+  const shade = document.createElement('div'), box = document.createElement('div'), text = document.createElement('p');
+  shade.id = 'ask'; box.className = 'ask-box';
+  text.textContent = 'Do you really want to delete this message and the reply to it?' +
+    (names.length ? `\n\nFiles made by the reply (they would go to the recycle bin):\n${names.slice(0, 10).join('\n')}` +
+      (names.length > 10 ? `\n… and ${names.length - 10} more` : '') : '');
+  box.appendChild(text);
+  const button = (label, cls, action) => {
+    const b = document.createElement('button');
+    b.textContent = label; b.className = cls;
+    b.onclick = () => { shade.remove(); action?.(); };
+    box.appendChild(b);
+    return b;
+  };
+  const no = button('Cancel', '', null);
+  button(names.length ? 'Delete messages only' : 'Delete', 'danger', () => removeMessage(ts, false));
+  if(names.length) button('Delete messages and files', 'danger', () => removeMessage(ts, true));
+  shade.onclick = e => { if(e.target === shade) shade.remove(); };
+  shade.onkeydown = e => { if(e.key === 'Escape') shade.remove(); };
+  shade.appendChild(box);
+  document.body.appendChild(shade);
+  no.focus();
+}
+
+async function removeMessage(ts, withFiles){
+  try {
+    const { removed, failed } = await window.api.removeMessage(ts, withFiles);
+    if(removed) chat.querySelectorAll(`.msg[data-ts="${ts}"]`).forEach(m => m.remove());
+    else add('⚠️ This message is no longer in the current history.');
+    if(failed.length) add('⚠️ Not moved to the recycle bin: ' + failed.join(', '));
+    updateMedia();
+    updateNavState();
+  } catch(e) { add('⚠️ Not deleted: ' + e.message); }
+}
 
 /* ---------- keeping the end of the chat in view ---------- */
 let stick = true;                  // false after the user scrolls up, true again at the bottom
@@ -927,8 +1085,12 @@ function shutter(){
 }
 window.api.onShutter(shutter);
 
-window.api.onDone(whole => {
-  generating=false; lastSent=null; setSendButton();
+window.api.onDone((whole, ts) => {
+  if(running && streamDiv) markPair(running.userDiv, streamDiv, ts);
+  generating=false; running=null;
+  if(view === 'running') setView('draft', draft);
+  setSendButton();
+  setTimeout(dispatch, 0);                       // the next waiting message, after this one is drawn
   if(!streamDiv) return;
   if(fullCfg?.tool_done_sound !== false && /^`🔧 /m.test(streamDiv.rawText || ''))
     window.api.isAway().then(away => { if(away) ding(); });     // in the tray or not in focus
@@ -962,6 +1124,7 @@ const isAllowedFile = f => f.type.startsWith('image/') || isAudio(f) || !allowed
   allowedExt.has((/\.[^.]+$/.exec(f.name) || [''])[0].toLowerCase());
 
 async function addFiles(list){
+  leaveSent();
   const rejected=[];
   for(const f of list){
     if(!isAllowedFile(f)){ rejected.push(f.name); continue; }
@@ -1026,7 +1189,50 @@ async function addCodeFile(file){
 }
 
 /* clear */
-clearB.onclick=()=>{ chat.innerHTML=''; streamDiv=null; };
+// Clear only hides: the messages are set aside (a reply being written goes on there) until Unclear
+const unclearB = document.getElementById('unclear'), cleared = document.createElement('div');
+clearB.onclick=()=>{
+  cleared.append(...chat.childNodes);
+  unclearB.hidden = !cleared.childNodes.length;
+  updateMedia();
+};
+unclearB.onclick=()=>{
+  chat.prepend(...cleared.childNodes);           // back in front of what came after Clear
+  unclearB.hidden = true;
+  stick = true;
+  chat.scrollTop = chat.scrollHeight;
+  updateNavState();
+};
+
+/* ---------- height of the input area: drag its top edge ---------- */
+const inputBar = document.getElementById('input-bar'), resizer = document.getElementById('inputResize');
+const USUAL = 81;                              // the height of index.html
+let wantedHeight = USUAL;
+try { wantedHeight = Number(localStorage.getItem('inputHeight')) || USUAL; } catch {}
+function setInputHeight(h){
+  const value = Math.round(Math.max(USUAL, Math.min(h, window.innerHeight * 0.6)));
+  inputBar.style.height = value + 'px';
+  if(stick) chat.scrollTop = chat.scrollHeight;
+  return value;
+}
+const storeHeight = () => { try { localStorage.setItem('inputHeight', String(wantedHeight)); } catch {} };
+setInputHeight(wantedHeight);
+window.addEventListener('resize', () => setInputHeight(wantedHeight));       // a small window limits it for a while
+resizer.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  const startY = e.clientY, startHeight = parseFloat(inputBar.style.height) || USUAL;
+  resizer.setPointerCapture(e.pointerId);
+  resizer.classList.add('drag');
+  const move = ev => { wantedHeight = setInputHeight(startHeight + startY - ev.clientY); };
+  const end = () => {
+    resizer.classList.remove('drag');
+    resizer.removeEventListener('pointermove', move);
+    storeHeight();
+  };
+  resizer.addEventListener('pointermove', move);
+  resizer.addEventListener('lostpointercapture', end, { once: true });
+});
+resizer.addEventListener('dblclick', () => { wantedHeight = setInputHeight(USUAL); storeHeight(); });
 
 /* font +/- */
 function adj(d){ const s=parseFloat(getComputedStyle(chat).fontSize);
@@ -1061,7 +1267,7 @@ checkB.onclick=()=>{ manualCheck = true; add('⏳ Checking Ollama…'); runCheck
 // the error text stays in the chat. It is not saved to the history.
 window.api.onError(e=>{
   if(generating) rollbackLastSend();
-  else { generating=false; lastSent=null; setSendButton(); }
+  else { generating=false; running=null; setSendButton(); }
   add('⚠️ '+e);
 });
 
@@ -1380,6 +1586,7 @@ async function attachPicture(url){
   try {
     const data = (await loadPicture(url)).split(',')[1];
     const name = pictureName(url);
+    leaveSent();
     if(!files.some(f => f.data === data)) files.push({ name, data });
     refreshBar();
     input.focus();
@@ -1437,7 +1644,7 @@ function picture(url){
 const players = new Map();                 // address -> element, reused so that a redraw keeps it
 function player(url){
   const old = players.get(url);
-  if(old && !old.isConnected) return old;
+  if(old && !old.isConnected && !cleared.contains(old)) return old;
   const box = document.createElement('span'), title = document.createElement('span'), audio = document.createElement('audio');
   box.className = 'gen-audio';
   const name = decodeURIComponent(url.slice('chat-audio:'.length)).split('/').pop();
@@ -1454,7 +1661,7 @@ function player(url){
     title.textContent = name + ' (file not found)';
     box.querySelectorAll('audio, button:not(.gen-info)').forEach(x => x.remove());
   });
-  const attach = () => { if(!files.some(f => f.audio === url)) files.push({ name, audio: url }); refreshBar(); input.focus(); };
+  const attach = () => { leaveSent(); if(!files.some(f => f.audio === url)) files.push({ name, audio: url }); refreshBar(); input.focus(); };
   box.append(title, audio,
     pictureButton('gen-btn', 'Save as…', ICON_SAVE, () => window.api.saveAudio(url).catch(e => console.warn('[audio]', e.message))),
     pictureButton('gen-btn', 'Attach to the next message', ICON_CLIP, attach));

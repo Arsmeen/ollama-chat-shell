@@ -96,6 +96,18 @@ The **Load** / **Unload** buttons under **−** / **+** put the chat model into 
 
 The tool `file_info` gives size, creation and modification time, the duration of audio (mp3, wav, flac, ogg, opus, m4a) and the size of pictures. It follows the same folder access rules as reading; tracks of the chat can be named without a path.
 
+## Message queue and deleting
+
+Send while a reply is being written and the message waits in a queue. Bubbles above the input: orange = being answered, grey = waiting (✕ removes it), green = what you are typing; a click opens one. A waiting message can be edited; leaving it keeps the edits. After Cancel or an error the queue pauses until you press Send or ▶. The queue is not kept when the window is reloaded.
+
+The bin icon left of your message deletes it with the reply from the history and the context, optionally with the pictures and tracks the reply made (recycle bin). Older copies in archived history files and in packet_logs stay.
+
+**Clear** only hides the feed; **Unclear** under it brings the messages back (until the window is reloaded). Drag the top edge of the input area to change its height (double click: the usual one).
+
+## LoRA
+
+Put LoRA files into `ComfyUI/models/loras` and describe their trigger words in `llm-home/skills/loras.md` (keep a copy: an update of the project brings an empty template). `generate_image` takes `loras: [{name, strength}]`.
+
 ## Protected folders
 
 `"blocked_folders"` in tools.json lists folders the file tools and the Docker sandbox never open, even with access given earlier. An entry means the folder and the files right in it; its subfolders work as usual (access is asked). `Windows` = a folder of this name anywhere, `*:\\` = any drive root, `%APPDATA%` = that folder, `*` = one folder name, a trailing `\\**` = everything below too. home_dir is never blocked. **Not covered:** `run_command` with `command_sandbox: "free"` and MCP servers of other programs.
@@ -106,7 +118,7 @@ The tool `file_info` gives size, creation and modification time, the duration of
 
 **Started when needed:** `needed_by: ["web"]` (the web tools) or `["comfy"]` (an MCP server's name) together with `port` or `url` (how to tell that it is ready) starts the program before such a tool runs, without a question. `wait_for` = a line of its output to wait for, `wait_sec` = how long at most (240), `cwd` = its folder. `hidden: true` starts it without a window; such a program ends together with the chat. Cancel while it is starting stops it.
 
-**Ollama:** the `ollama` entry (`needed_by: ["ollama"]`) runs `ollama serve` without a window when the chat starts and nothing answers, so the Ollama app and its window are not needed; it ends together with the chat. Settings made in the Ollama app (e.g. the models folder) are not used then: set them as environment variables (`OLLAMA_MODELS`, or `"env"` in the entry). `path` may use `%VARIABLES%`.
+**Ollama:** the `ollama` entry (`needed_by: ["ollama"]`) runs `ollama serve` without a window when the chat starts and nothing answers, so the Ollama app and its window are not needed; it ends together with the chat. Settings made in the Ollama app are not used then. `"env": {"OLLAMA_MODELS": "..."}` in the entry is **optional**: it is needed only if your models are not in the standard folder (`%USERPROFILE%\.ollama\models`) and the `OLLAMA_MODELS` environment variable is not set in Windows. The example value `C:/path/to/...` is ignored. `path` may use `%VARIABLES%`.
 
 Comfy Desktop has no headless mode, so the `comfy` entry runs the ComfyUI server itself with the Python of your installation. Take the command line from the running one (PowerShell), then close Comfy Desktop's instance: `Get-CimInstance Win32_Process -Filter "name='python.exe'" | ? CommandLine -match 'main.py' | % CommandLine`. The first part is `path`, the rest goes into `args` one by one. ComfyUI on port 8000 would collide with Unreal's MCP server.
 

@@ -11,7 +11,9 @@ contextBridge.exposeInMainWorld('api', {
   cancel:    () => ipcRenderer.invoke('chat:cancel'),    // -> true if a running reply was stopped
 
   onChunk: fn => ipcRenderer.on('chat:chunk',   (_e,t)=>fn(t)),
-  onDone : fn => ipcRenderer.on('chat:done',    (_e, whole)=>fn(whole)),
+  onDone : fn => ipcRenderer.on('chat:done',    (_e, whole, ts)=>fn(whole, ts)),
+  replyFiles:    ts => ipcRenderer.invoke('history:files', ts),                  // names of its pictures / tracks
+  removeMessage: (ts, withFiles) => ipcRenderer.invoke('history:remove', { ts, withFiles }),
   onHist : fn => ipcRenderer.on('chat:history', (_e,h)=>fn(h)),
   uiGet  : () => ipcRenderer.invoke('ui:get'),
   onSearch: fn => ipcRenderer.on('ui:search', ()=>fn()),

@@ -4,6 +4,7 @@ Several pictures: prepare all of them first, then make ONE call with "items" (a 
 
 Always get the current list of models with comfy__list_models. The list below is only a hint about styles (as of 2026-12-26, judged by the file names).
 Optional: filename (without extension; a number is added if it is taken), seed (repeat a picture), steps, cfg. The chat keeps the prompts and settings of every picture for the user by itself, so do not repeat them unless asked.
+LoRA (an add-on for a character, style or clothes): before using one read the skill loras.md, then pass "loras": [{"name": "...", "strength": 0.8}].
 Pass the model to comfy__generate_image as the checkpoint parameter. Unless the user asks for another one, leave it out (novaAnimeXL_ilV190 is used).
 
 Privacy: pictures are saved only to chat_history/images, nothing is left in the ComfyUI folders. If the user asks, remind them: older pictures in ComfyUI output and temp, the chat history and packet_logs are not deleted automatically.

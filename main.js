@@ -411,6 +411,28 @@ ipcMain.handle('chat:cancel', () => {
   return true;
 });
 
+/* ----- deleting one message with its reply ----- */
+// the files of a reply that are inside the chat's own folders and really exist
+function filesOfReply(entry) {
+  return history.replyFiles(entry).flatMap(url => {
+    try {
+      let file;
+      if (url.startsWith('chat-image:')) file = path.join(imagesDir(), pictureName(url));
+      else if (decodeURIComponent(url.slice('chat-audio:'.length)).startsWith('output/')) file = audioFile(url);
+      return file && fs.statSync(file).isFile() ? [file] : [];
+    } catch { return []; }
+  });
+}
+ipcMain.handle('history:files', (_e, ts) => filesOfReply(history.findEntry(cfg, ts)).map(f => path.basename(f)));
+ipcMain.handle('history:remove', async (_e, { ts, withFiles }) => {
+  const entry = history.findEntry(cfg, ts);
+  if (!entry) return { removed: false, failed: [] };
+  const failed = [];
+  for (const file of withFiles ? filesOfReply(entry) : [])
+    await shell.trashItem(file).catch(() => failed.push(path.basename(file)));       // to the recycle bin only
+  return { removed: history.removeEntry(cfg, ts), failed };
+});
+
 ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
   if (currentStream) return 'busy';   // one reply at a time (the UI blocks Send while generating)
   const useGen = cfg.generate_with_images && images?.length;
@@ -472,8 +494,8 @@ ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
     else stopTrayBlink();
     const marks = parserRules?.stream || {};
     const whole = require('./lib/merge-thoughts.js').merge(ans, marks.thoughtOpen, marks.thoughtClose);
-    history.addEntry(cfg, { user: text, ai: whole });
-    send('chat:done', whole !== ans ? whole : null);
+    const ts = history.addEntry(cfg, { user: text, ai: whole });
+    send('chat:done', whole !== ans ? whole : null, ts);
   });
   stream.on('error', e => {
     if (currentStream === stream) currentStream = null;

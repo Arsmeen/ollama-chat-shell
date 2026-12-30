@@ -21,6 +21,8 @@ const TOOL = {
     checkpoint: { type: 'string', description: 'model file from list_models; leave out for the default' },
     steps: { type: 'integer', description: 'default 28' },
     cfg: { type: 'number', description: 'default 5' },
+    loras: { type: 'array', items: { type: 'object', properties: { name: { type: 'string', description: 'file from list_models' },
+      strength: { type: 'number', description: 'default 1' } }, required: ['name'] }, description: 'LoRA add-ons, at most 5; see the loras skill' },
     seed: { type: 'integer', description: 'leave out for a random one; give it to repeat a picture' },
     filename: { type: 'string', description: 'name of the file without extension; default SoulChat_<time>' },
     format: { type: 'string', enum: ['jpg', 'png', 'webp'], description: 'default jpg; give another only if the user asks' } } }
@@ -160,7 +162,7 @@ async function audio(input, signal, show) {
   return `Track saved: ${path.join(AUDIO, 'output', name)} (file name: ${name}, seed ${s}) chat-audio:${encodeName('output/' + name)}`;
 }
 
-const LIST = { name: 'list_models', description: 'List the image models (checkpoints) ComfyUI has right now.',
+const LIST = { name: 'list_models', description: 'List the image models (checkpoints) and LoRAs ComfyUI has right now.',
   inputSchema: { type: 'object', properties: {} } };
 
 async function checkpoints(url) {
@@ -168,9 +170,45 @@ async function checkpoints(url) {
   const list = (await res.json()).CheckpointLoaderSimple.input.required.ckpt_name;
   return Array.isArray(list[0]) ? list[0] : list[1]?.options || [];
 }
+async function loraNames(url) {
+  const res = await fetch(url + '/object_info/LoraLoader', { signal: AbortSignal.timeout(10000) });
+  const list = (await res.json()).LoraLoader.input.required.lora_name;
+  return Array.isArray(list[0]) ? list[0] : list[1]?.options || [];
+}
+
+// each LoRA is a node between the checkpoint and everything that uses its model and text encoder
+async function addLoras(base, workflow, loras) {
+  const wanted = [].concat(loras || []).map(l => typeof l === 'string' ? { name: l } : l).filter(l => l?.name);
+  if (!wanted.length) return [];
+  if (wanted.length > 5) throw new Error('at most 5 LoRAs');
+  const names = await loraNames(base);
+  const short = n => String(n).split(/[\\/]/).pop().replace(/\.(safetensors|ckpt|pt)$/i, '').toLowerCase();
+  const chain = wanted.map(l => {
+    const name = names.find(n => n === l.name) || names.find(n => short(n) === short(l.name));
+    if (!name) throw new Error(`no such LoRA: ${l.name}. ComfyUI has: ${names.join(', ') || 'none'}`);
+    return { name, strength: num(l.strength, 1, -2, 2) };
+  });
+  const users = Object.values(workflow).flatMap(node => Object.values(node.inputs)
+    .filter(v => Array.isArray(v) && v[0] === '1' && v[1] < 2).map(v => v));      // model = output 0, clip = output 1
+  let last = '1';
+  chain.forEach((l, i) => {
+    const id = String(20 + i);
+    workflow[id] = { class_type: 'LoraLoader', inputs: { model: [last, 0], clip: [last, 1], lora_name: l.name,
+      strength_model: l.strength, strength_clip: l.strength } };
+    last = id;
+  });
+  // the second pass shares the arrays' values, so they are changed in place
+  for (const link of users) link[0] = last;
+  return chain;
+}
+
 async function listModels() {
   for (const url of URLS) {
-    try { return (await checkpoints(url)).join('\n') || 'no checkpoints'; } catch {}
+    try {
+      const models = (await checkpoints(url)).join('\n') || 'no checkpoints';
+      const loras = await loraNames(url).catch(() => []);
+      return `Checkpoints:\n${models}\n\nLoRAs:\n${loras.join('\n') || 'none'}`;
+    } catch {}
   }
   throw new Error('ComfyUI is not running at ' + URLS.join(' or '));
 }
@@ -341,7 +379,7 @@ function addSecondPass(workflow, width, height, baseSize) {
   workflow[6].inputs.samples = ['11', 0];
 }
 
-async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, format, base_size, seed, filename }, signal, show) {
+async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, format, base_size, seed, filename, loras }, signal, show) {
   let kind = String(format || env.COMFY_FORMAT || 'jpg').toLowerCase().replace('jpeg', 'jpg');
   if (!['jpg', 'png', 'webp'].includes(kind)) kind = 'jpg';
   let note = '';
@@ -367,11 +405,13 @@ async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, f
       : { class_type: kind === 'png' ? 'SaveImage' : 'PreviewImage', inputs: { images: ['6', 0], ...(kind === 'png' && { filename_prefix: baseName(filename) }) } }
   };
   addSecondPass(workflow, size(width), size(height), base_size);
+  const usedLoras = await addLoras(base, workflow, loras);
   const report = (result, saved = /\(file name: ([^\n]*)\) chat-image:/.exec(result)?.[1]) => {
     show('settings', settings({ type: 'text2image', file: saved,
       size: `${size(width)}x${size(height)}`,
       second_pass: workflow[11] ? `composed at ${workflow[4].inputs.width}x${workflow[4].inputs.height}, denoise ${workflow[11].inputs.denoise}` : undefined,
       seed: used.seed, steps: used.steps, cfg: used.cfg, sampler: 'euler_ancestral / normal', checkpoint: ckpt,
+      loras: usedLoras.map(l => `${l.name} (${l.strength})`).join(', '),
       added_to_prompt: 'masterpiece, best quality' }));
     show('prompt', String(prompt || ''));
     show('negative', used.negative);
