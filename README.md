@@ -98,7 +98,7 @@ The tool `file_info` gives size, creation and modification time, the duration of
 
 ## Message queue and deleting
 
-Send while a reply is being written and the message waits in a queue. Bubbles above the input: orange = being answered, grey = waiting (✕ removes it), green = what you are typing; a click opens one. A waiting message can be edited; leaving it keeps the edits. After Cancel or an error the queue pauses until you press Send or ▶. The queue is not kept when the window is reloaded.
+Send while a reply is being written and the message waits in a queue. Bubbles above the input: orange = being answered, grey = waiting (✕ removes it), green = what you are typing; a click opens one. A waiting message can be edited; leaving it keeps the edits. After Cancel or an error the queue pauses until you press Send or ▶. Tick the box with the bell next to Send to hear the bell when that very message is answered, not only at the end of the queue (a red dot marks its bubble; like the other bell it rings only when the window is not in focus). The queue is not kept when the window is reloaded.
 
 The bin icon left of your message deletes it with the reply from the history and the context, optionally with the pictures and tracks the reply made (recycle bin). Older copies in archived history files and in packet_logs stay.
 
@@ -107,6 +107,14 @@ The bin icon left of your message deletes it with the reply from the history and
 ## LoRA
 
 Put LoRA files into `ComfyUI/models/loras` and describe their trigger words in `llm-home/skills/loras.md` (keep a copy: an update of the project brings an empty template). `generate_image` takes `loras: [{name, strength}]`.
+
+## Downloading and linking
+
+`download_file` saves a file from the web into the home folder or a granted folder, only through `"proxy"`; nothing is overwritten, an unfinished file is removed, `"max_download_gb"` limits the size. `make_links` makes symbolic (or hard) links in one folder to the model files of another, instead of copies. It works for single files too. On Windows symbolic links need administrator rights: the tool asks with the usual UAC window (not needed in Developer Mode); hard links need one drive. Deleting or moving a link with `manage_files` works on the link, not on the original.
+
+## Extending and inpainting pictures
+
+Copy `comfy_nodes/soulchat_image.py` into `ComfyUI/custom_nodes` and restart ComfyUI. `edit_image` then extends a picture to any side or redraws rectangles of it; other pixels stay as they were. An attached picture that is not in `chat_history/images` yet is copied to `chat_history/imagesattached`; the copy goes to the recycle bin when you take the attachment back or delete its message and nothing else uses it (leftovers are removed at start); in a sent message each one is an icon (hover: name, click: copy the name).
 
 ## Protected folders
 
@@ -228,7 +236,7 @@ The model may set `filename`, `max_duration` (10-900, default 120), `seed`, `ste
 
 Every picture and track made by `generate_image` / `generate_audio` has an **ⓘ** button next to Save and Attach: it opens frames with the prompts and the settings actually used (with **copy**), hidden by default. They are saved in the history but not sent back to the model. For other MCP servers: a text content with `"annotations": { "audience": ["user"] }` is shown the same way (`_meta["soulchat/label"]` names the frame).
 
-While something sounds, a pause button appears above the panel arrow, and for music also a loop box that plays all tracks of the chat one after another and a button that scrolls to the playing track. All players share one volume. The tray menu (Play / Pause / Stop) works with the speech or the music, whichever was started last. A bell rings when a reply that used tools is finished while the window is in the tray, minimized or not in focus (`"tool_done_sound": false` in config.json turns it off).
+While something sounds, a pause button appears above the panel arrow, and for music also a loop box that plays all tracks of the chat one after another and a button that scrolls to the playing track. All players share one volume. The tray menu (Play / Pause / Stop) works with the speech or the music, whichever was started last. A bell rings (once, after the last queued message) when a reply that used tools is finished while the window is in the tray, minimized or not in focus (`"tool_done_sound": false` in config.json turns it off).
 
 ## Video memory and batches
 

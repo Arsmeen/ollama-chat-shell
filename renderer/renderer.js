@@ -696,8 +696,12 @@ function add(txt='',cls='system'){
       attachBookmark(d); // call attachBookmark
     }
   } else if(cls==='user') {
-    d.textContent=txt
+    const names = [];
+    d.textContent=txt.replace(/\n?`📎 chat-attach:([\w.%-]+)`/g, (m, n) => {
+      try { names.push(decodeURIComponent(n)); return ''; } catch { return m; }
+    }).replace(/^\n+/, '');
     hideUserCode(d);
+    if(names.length) d.prepend(attachedIcons(names));              // first, like attached files
   } else {
     d.innerHTML=txt;
   }
@@ -706,6 +710,23 @@ function add(txt='',cls='system'){
   chat.scrollTop=chat.scrollHeight;
   trim();
   return d;
+}
+// attached pictures of a sent message: hover shows the name, a click copies it
+function attachedIcons(names){
+  const row = document.createElement('div');
+  row.className = 'attached';
+  for(const name of names){
+    const b = pictureButton('attach-icon', name, 'M2.500 3h11v10h-11zM4 11.500l3-3.500 2 2 1.500-1.500 2 3M10.500 5.500v.100', () => {
+      navigator.clipboard.writeText(name).then(() => {
+        b.title = 'Copied: ' + name;
+        b.classList.add('copied');
+        setTimeout(() => { b.title = name; b.classList.remove('copied'); }, 1200);
+      }).catch(e => console.warn('[copy]', e.message));
+    });
+    b.dataset.name = name;
+    row.appendChild(b);
+  }
+  return row;
 }
 function trim(){
   if(maxMsgs<=0)return;
@@ -724,7 +745,7 @@ function refreshBar(){
     const div=document.createElement('div');
     div.className='file-item'; div.textContent=f.name;
     const x=document.createElement('button'); x.textContent='✕';
-    x.onclick=()=>{ files.splice(i,1); refreshBar(); };
+    x.onclick=()=>{ const [gone] = files.splice(i,1); refreshBar(); releaseFiles([gone]); };
     div.appendChild(x); bar.appendChild(div);
   });
   codeFiles.forEach((f,i)=>{
@@ -797,12 +818,22 @@ let queue = [];                // waiting: {id, input, files, codeFiles, reasoni
 let view = 'draft';            // what the input shows: 'draft' | 'running' | id of a waiting one
 let draft = { input: '', files: [], codeFiles: [] };       // the draft while something else is shown
 let paused = false;            // after Cancel or an error nothing is sent by itself
+let bellDue = false;           // a reply of the running queue used tools
 let nextId = 1;
 
-const snapshot = () => ({ input: input.value, files: [...files], codeFiles: [...codeFiles] });
+// "ring": the bell after this very reply, not only after the whole queue
+const ringBox = document.getElementById('ringBox'), ringOne = document.getElementById('ringOne');
+ringBox.querySelector('span').innerHTML = svgIcon('<path d="M7 1.500a3.500 3.500 0 00-3.500 3.500v3L2 10.500h10L10.500 8V5A3.500 3.500 0 007 1.500zM5.500 11.500a1.500 1.500 0 003 0z"/>');
+ringOne.onchange = () => {
+  const box = view === 'running' ? running : queue.find(q => q.id === view);
+  if(box) box.ring = ringOne.checked;            // the draft's mark is read with its text
+  renderQueue();
+};
+const snapshot = () => ({ input: input.value, files: [...files], codeFiles: [...codeFiles], ring: ringOne.checked });
 const sendable = box => !!(box.input.trim() || box.files.length);
 function fill(box){
   input.value = box.input; files = [...box.files]; codeFiles = [...box.codeFiles];
+  ringOne.checked = !!box.ring;
   refreshBar();
 }
 function setView(target, box){
@@ -834,6 +865,10 @@ function paintSend(){
   const cancel = view === 'running' || (view === 'draft' && generating && !sendable(snapshot()));
   sendB.textContent = cancel ? 'Cancel' : 'Send';
   sendB.classList.toggle('cancel', cancel);
+  // not offered for the last one: the end of the queue rings anyway
+  const at = queue.findIndex(q => q.id === view);
+  ringBox.hidden = !(view === 'draft' ? generating && sendable(snapshot())
+    : view === 'running' ? queue.length > 0 : at >= 0 && at < queue.length - 1);
   renderQueue();
 }
 function setSendButton(){
@@ -855,9 +890,10 @@ function renderQueue(){
   if(!shown) return;
   const bubble = (kind, id, label, box) => {
     const b = document.createElement('button');
-    b.className = 'bubble ' + kind + (view === id ? ' open' : '');
+    const ring = view === id ? ringOne.checked : box.ring;
+    b.className = 'bubble ' + kind + (view === id ? ' open' : '') + (ring ? ' ring' : '');
     b.innerHTML = BUBBLE;
-    b.title = `${label}: ${brief(view === id ? snapshot() : box)}`;
+    b.title = `${label}${ring ? ', with a bell' : ''}: ${brief(view === id ? snapshot() : box)}`;
     b.onclick = () => openBubble(id);
     queueBar.appendChild(b);
   };
@@ -878,8 +914,10 @@ function renderQueue(){
   }
 }
 function drop(id){
-  if(view === id) setView('draft', draft);
+  if(view === id){ keep(); setView('draft', draft); }
+  const gone = queue.find(q => q.id === id)?.files || [];
   queue = queue.filter(q => q.id !== id);
+  releaseFiles(gone);
   if(!queue.length) paused = false;
   paintSend();
   dispatch();
@@ -900,8 +938,13 @@ function send(){
     setView('draft', { input: '', files: [], codeFiles: [] });
   } else {                               // a waiting message was edited: back to its place
     if(sendable(box)) Object.assign(queue.find(q => q.id === view), box);
-    else queue = queue.filter(q => q.id !== view);        // emptied = removed
-    setView('draft', draft);
+    else {                                                 // emptied = removed
+      const gone = queue.find(q => q.id === view).files;
+      queue = queue.filter(q => q.id !== view);
+      setView('draft', draft);
+      releaseFiles(gone);
+    }
+    if(view !== 'draft') setView('draft', draft);
   }
   input.scrollTop = 0; input.setSelectionRange(0, 0);
   paused = false;
@@ -911,11 +954,10 @@ function send(){
 
 function start(item){
   let text = item.input.trim();
-  const chatImageEmoji = '🖼️ ';
   const pictures = item.files.filter(f => !f.audio), tracks = item.files.filter(f => f.audio);
-  if (pictures.length) {
-    text = `${chatImageEmoji}${text}`;
-  }
+  // one mark per picture: shown as an icon with its name, read by the model as "[image file: name]"
+  const mark = f => '`📎 chat-attach:' + encodeURIComponent(f.name).replace(/[_!~*'()]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()) + '`';
+  if (pictures.length) text = [text, ...pictures.map(mark)].filter(Boolean).join('\n');
   if (tracks.length) text = [text, ...tracks.map(f => `\`🎵 ${f.audio}\``)].filter(Boolean).join('\n');
 
   if(item.codeFiles.length) {
@@ -937,6 +979,7 @@ function start(item){
 // of the queue, which then pauses. Used after Cancel and after a failed request.
 function rollbackLastSend(){
   const sent = running;
+  bellDue = false;
   if(streamDiv) streamDiv.remove();
   if(sent && sent.userDiv) sent.userDiv.remove();
   streamDiv=null; generating=false; running=null;
@@ -991,7 +1034,9 @@ async function askDelete(ts){
   const names = await window.api.replyFiles(ts);
   const shade = document.createElement('div'), box = document.createElement('div'), text = document.createElement('p');
   shade.id = 'ask'; box.className = 'ask-box';
+  const attached = !!chat.querySelector(`.msg.user[data-ts="${ts}"] .attach-icon`);
   text.textContent = 'Do you really want to delete this message and the reply to it?' +
+    (attached ? '\n\nCopies of pictures attached to it go to the recycle bin, unless used elsewhere.' : '') +
     (names.length ? `\n\nFiles made by the reply (they would go to the recycle bin):\n${names.slice(0, 10).join('\n')}` +
       (names.length > 10 ? `\n… and ${names.length - 10} more` : '') : '');
   box.appendChild(text);
@@ -1014,7 +1059,7 @@ async function askDelete(ts){
 
 async function removeMessage(ts, withFiles){
   try {
-    const { removed, failed } = await window.api.removeMessage(ts, withFiles);
+    const { removed, failed } = await window.api.removeMessage(ts, withFiles, [...pendingPictures()]);
     if(removed) chat.querySelectorAll(`.msg[data-ts="${ts}"]`).forEach(m => m.remove());
     else add('⚠️ This message is no longer in the current history.');
     if(failed.length) add('⚠️ Not moved to the recycle bin: ' + failed.join(', '));
@@ -1087,13 +1132,18 @@ window.api.onShutter(shutter);
 
 window.api.onDone((whole, ts) => {
   if(running && streamDiv) markPair(running.userDiv, streamDiv, ts);
+  // the bell waits until the queue has nothing more to send, unless this message was marked
+  const marked = !!running?.ring;
+  bellDue ||= /^`🔧 /m.test(streamDiv?.rawText || '');
+  const more = queue.length > 0 && !paused && queue[0].id !== view;
   generating=false; running=null;
   if(view === 'running') setView('draft', draft);
   setSendButton();
   setTimeout(dispatch, 0);                       // the next waiting message, after this one is drawn
   if(!streamDiv) return;
-  if(fullCfg?.tool_done_sound !== false && /^`🔧 /m.test(streamDiv.rawText || ''))
-    window.api.isAway().then(away => { if(away) ding(); });     // in the tray or not in focus
+  if(fullCfg?.tool_done_sound !== false && (marked || (!more && bellDue)))
+    window.api.isAway().then(away => { if(away) ding(); });       // in the tray or not in focus
+  if(!more) bellDue = false;
   // drawn again from the raw text; "whole" = the reply with its thoughts joined into one block
   if(whole || streamDiv.rawText) streamDiv.textContent = whole || streamDiv.rawText;
   enhanceCodeBlocks(streamDiv);
@@ -1123,6 +1173,25 @@ const isAudio = f => f.type.startsWith('audio/') || /\.(mp3|wav|flac|ogg|m4a|opu
 const isAllowedFile = f => f.type.startsWith('image/') || isAudio(f) || !allowedExt.size ||   // no list -> no restriction
   allowedExt.has((/\.[^.]+$/.exec(f.name) || [''])[0].toLowerCase());
 
+// names of attached pictures that messages not yet in the history still need
+function pendingPictures(){
+  const lists = [files, view !== 'draft' ? draft.files : [], running ? running.files : [],
+    ...queue.filter(q => q.id !== view).map(q => q.files)];
+  return new Set(lists.flat().filter(f => !f.audio).map(f => f.name));
+}
+// attachments that were taken back: the app removes its copy if nothing else uses it
+function releaseFiles(gone){
+  const needed = pendingPictures();
+  for(const f of gone)
+    if(!f.audio && !f.keep && !needed.has(f.name)) window.api.releaseImage(f.name).catch(e => console.warn('[picture]', e.message));
+}
+
+// the name under which the chat keeps an attached picture
+async function storedName(name, data){
+  try { return await window.api.attachImage({ name, data }) || name; }
+  catch (e) { console.warn('[picture]', e.message); return name; }
+}
+
 async function addFiles(list){
   leaveSent();
   const rejected=[];
@@ -1137,7 +1206,7 @@ async function addFiles(list){
         const fr=new FileReader();
         fr.onload=()=>r(fr.result.split(',')[1]); fr.readAsDataURL(f);
       });
-      files.push({name:f.name,data});
+      files.push({name: await storedName(f.name, data), data});
     }else{
       await addCodeFile(f);     // new
     }
@@ -1344,7 +1413,12 @@ function findMatches(query){
         ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
     });
     for(let n; (n = walker.nextNode());){ nodes.push({ node: n, start: full.length }); full += n.nodeValue; }
-    if(!full) continue;
+    const byName = [...msg.querySelectorAll('.attach-icon')].filter(b => foldCase(b.dataset.name).includes(q)).map(b => {
+      const r = document.createRange();
+      r.selectNode(b);
+      return r;
+    });
+    if(!full){ result.push(...byName); continue; }
 
     const hay = foldCase(full);
     let k = 0, from = 0;
@@ -1358,6 +1432,7 @@ function findMatches(query){
       r.setEnd(nodes[e].node, end - nodes[e].start);
       result.push(r);
     }
+    result.push(...byName);
   }
   return result;
 }
@@ -1393,6 +1468,9 @@ function showMatch(i){
   chat.scrollTop += rect.top - box.top - (chat.clientHeight - rect.height) / 2;   // put it in the middle
 
   paintHighlights();
+  chat.querySelectorAll('.attach-icon.found').forEach(b => b.classList.remove('found'));
+  const icon = r.startContainer.childNodes[r.startOffset];
+  if(icon?.classList?.contains('attach-icon')) icon.classList.add('found');
   updateSearchCount();
 }
 
@@ -1585,9 +1663,9 @@ const pictureName = url => url.startsWith('chat-image:')
 async function attachPicture(url){
   try {
     const data = (await loadPicture(url)).split(',')[1];
-    const name = pictureName(url);
+    const name = await storedName(pictureName(url), data);
     leaveSent();
-    if(!files.some(f => f.data === data)) files.push({ name, data });
+    if(!files.some(f => f.data === data)) files.push({ name, data, keep: true });
     refreshBar();
     input.focus();
   } catch(e) { console.warn('[picture]', e.message); }
@@ -1801,7 +1879,7 @@ function linkToolInfo(){
     for(const frame of [...msg.children]){
       if(!frame.classList.contains('tool-info')){
         const line = frame.matches('span.inline-code') ? frame.textContent : '';
-        if(/^\s*(?:🔧)?\s*[\w-]+__generate_(?:image|audio)\b/.test(line)) calls.push(frame);
+        if(/^\s*(?:🔧)?\s*[\w-]+__(?:generate_(?:image|audio)|edit_image)\b/.test(line)) calls.push(frame);
         if(line.includes('⚠️') || frame.querySelector?.('img.emoji[alt="⚠️"]')) calls = [];       // that call failed
         continue;
       }

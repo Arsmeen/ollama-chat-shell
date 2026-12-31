@@ -1,5 +1,5 @@
 {
-  "enabled": ["get_time", "web_search", "web_fetch", "list_dir", "read_file", "file_info", "write_file", "manage_files", "view_image", "run_command", "start_app", "screenshot"],
+  "enabled": ["get_time", "web_search", "web_fetch", "download_file", "make_links", "list_dir", "read_file", "file_info", "write_file", "manage_files", "view_image", "run_command", "start_app", "screenshot"],
   "screenshot_sound": true,
   "proxy": "socks5://127.0.0.1:9050",
   "search_url": "https://html.duckduckgo.com/html/?q={query}",
@@ -42,6 +42,7 @@
     "%USERPROFILE%\\.aws\\**"
   ],
   "allow_write": true,
+  "max_download_gb": 20,
   "allow_commands": true,
   "command_sandbox": "docker",
   "sandbox_memory": "4g",

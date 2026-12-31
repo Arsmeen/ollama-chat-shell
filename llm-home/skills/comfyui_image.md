@@ -4,6 +4,11 @@ Several pictures: prepare all of them first, then make ONE call with "items" (a 
 
 Always get the current list of models with comfy__list_models. The list below is only a hint about styles (as of 2026-12-26, judged by the file names).
 Optional: filename (without extension; a number is added if it is taken), seed (repeat a picture), steps, cfg. The chat keeps the prompts and settings of every picture for the user by itself, so do not repeat them unless asked.
+Changing an existing picture: comfy__edit_image (the picture is named "[image file: name]" or by the file name of an earlier result).
+- Extending (outpaint): left / right / top / bottom in pixels, or widen (total, split between both sides). The prompt describes the whole picture, also what continues beyond the edge.
+- Redrawing or adding something (inpaint): areas = rectangles. Get the picture size with file_info before giving pixels, or use units "percent". Make the area somewhat larger than the object. The prompt says what is in the area.
+- Too little change: raise denoise; it does not fit the surroundings: lower it. Use a checkpoint of the same style as the picture.
+
 LoRA (an add-on for a character, style or clothes): before using one read the skill loras.md, then pass "loras": [{"name": "...", "strength": 0.8}].
 Pass the model to comfy__generate_image as the checkpoint parameter. Unless the user asks for another one, leave it out (novaAnimeXL_ilV190 is used).
 

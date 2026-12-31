@@ -52,6 +52,12 @@ ipcMain.handle('audio:attach', async (_e, { name, data }) => {
   fs.writeFileSync(file, buf);
   return 'chat-audio:' + encodeURIComponent('reference/' + path.basename(file)).replace(/_/g, '%5F');
 });
+// attached pictures: see lib/attachments.js
+const attachments = require('./lib/attachments.js');
+const toBin = file => shell.trashItem(file);
+ipcMain.handle('image:attach', (_e, picture) => attachments.store(cfg, picture));
+ipcMain.handle('image:release', (_e, name) => attachments.release(cfg, name, toBin));
+app.whenReady().then(() => attachments.cleanup(cfg, toBin));
 ipcMain.handle('audio:get', (_e, url) => fs.promises.readFile(audioFile(url)));
 ipcMain.handle('audio:save', async (e, url) => {
   const { dialog } = require('electron');
@@ -424,13 +430,16 @@ function filesOfReply(entry) {
   });
 }
 ipcMain.handle('history:files', (_e, ts) => filesOfReply(history.findEntry(cfg, ts)).map(f => path.basename(f)));
-ipcMain.handle('history:remove', async (_e, { ts, withFiles }) => {
+ipcMain.handle('history:remove', async (_e, { ts, withFiles, keep = [] }) => {
   const entry = history.findEntry(cfg, ts);
   if (!entry) return { removed: false, failed: [] };
   const failed = [];
   for (const file of withFiles ? filesOfReply(entry) : [])
     await shell.trashItem(file).catch(() => failed.push(path.basename(file)));       // to the recycle bin only
-  return { removed: history.removeEntry(cfg, ts), failed };
+  const removed = history.removeEntry(cfg, ts);
+  // copies of pictures attached to it, unless another message or a waiting one has them
+  if (removed) for (const name of attachments.namesIn(entry.user)) if (!keep.includes(name)) await attachments.release(cfg, name, toBin, ts);
+  return { removed, failed };
 });
 
 ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {

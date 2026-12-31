@@ -13,7 +13,9 @@ contextBridge.exposeInMainWorld('api', {
   onChunk: fn => ipcRenderer.on('chat:chunk',   (_e,t)=>fn(t)),
   onDone : fn => ipcRenderer.on('chat:done',    (_e, whole, ts)=>fn(whole, ts)),
   replyFiles:    ts => ipcRenderer.invoke('history:files', ts),                  // names of its pictures / tracks
-  removeMessage: (ts, withFiles) => ipcRenderer.invoke('history:remove', { ts, withFiles }),
+  attachImage:   picture => ipcRenderer.invoke('image:attach', picture),        // -> stored file name
+  removeMessage: (ts, withFiles, keep) => ipcRenderer.invoke('history:remove', { ts, withFiles, keep }),
+  releaseImage:  name => ipcRenderer.invoke('image:release', name),              // an attachment was taken back
   onHist : fn => ipcRenderer.on('chat:history', (_e,h)=>fn(h)),
   uiGet  : () => ipcRenderer.invoke('ui:get'),
   onSearch: fn => ipcRenderer.on('ui:search', ()=>fn()),

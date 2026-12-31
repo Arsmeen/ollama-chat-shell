@@ -28,6 +28,26 @@ const TOOL = {
     format: { type: 'string', enum: ['jpg', 'png', 'webp'], description: 'default jpg; give another only if the user asks' } } }
 };
 /* ---------- music with YuE2 ---------- */
+const EDIT_TOOL = {
+  _meta: VRAM,
+  name: 'edit_image',
+  description: 'Change an existing picture: extend it (outpaint) or redraw rectangles of it (inpaint). The rest of the picture stays as it was.',
+  inputSchema: { type: 'object', properties: {
+    image: { type: 'string', description: 'file name of an attached ("[image file: name]") or earlier made picture' },
+    prompt: { type: 'string', description: 'for extending: the whole picture; for areas: what is to be in the area, plus the style' },
+    negative: { type: 'string' },
+    left: { type: 'integer', description: 'pixels to add on the left (0-2048)' }, right: { type: 'integer' },
+    top: { type: 'integer' }, bottom: { type: 'integer' },
+    widen: { type: 'integer', description: 'pixels to add in total to the width, half on each side' },
+    areas: { type: 'array', description: 'rectangles to redraw, at most 8; x,y = upper left corner', items: { type: 'object',
+      properties: { x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' } }, required: ['x', 'y', 'width', 'height'] } },
+    units: { type: 'string', enum: ['px', 'percent'], description: 'of areas, default px' },
+    denoise: { type: 'number', description: '0.2-1: how freely it is redrawn; default 0.9 extending, 0.85 areas' },
+    feather: { type: 'integer', description: 'soft edge in pixels, default 24' },
+    checkpoint: { type: 'string' }, loras: TOOL.inputSchema.properties.loras,
+    steps: { type: 'integer' }, cfg: { type: 'number' }, seed: { type: 'integer' }, filename: { type: 'string' },
+    format: { type: 'string', enum: ['jpg', 'png'] } }, required: ['image', 'prompt'] }
+};
 const AUDIO = env.SOULCHAT_AUDIO || require('path').resolve('chat_history', 'audio');
 const AUDIO_TOOL = {
   _meta: VRAM,
@@ -417,10 +437,15 @@ async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, f
     show('negative', used.negative);
     return result;
   };
+  return report(...await render(base, workflow, kind, signal, filename, note));
+}
+
+// runs a picture workflow (node 6 = the finished picture, node 7 = saving) and keeps the result
+async function render(base, workflow, kind, signal, filename, note = '') {
   if (PRIVATE) {
     if (kind === 'webp') { kind = 'jpg'; note = ' WEBP is not possible without files in ComfyUI, made a JPG.'; }
     if (kind === 'jpg' && !canJpg()) { kind = 'png'; note = ' Saved as PNG: run "npm install" to get JPG.'; }
-    return report(await drawPrivate(base, workflow, kind, signal, filename) + note);
+    return [await drawPrivate(base, workflow, kind, signal, filename) + note];
   }
   const res = await fetch(base + '/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt: workflow }) });
@@ -438,11 +463,80 @@ async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, f
     // give the video memory back to the chat model
     await fetch(base + '/free', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ unload_models: true, free_memory: true }) }).catch(() => {});
-    return report('Picture saved in the ComfyUI output folder: ' +
-      files.map(f => `${f.filename} (${base}/view?${new URLSearchParams(f)})`).join(', ') + note, files[0].filename);
+    return ['Picture saved in the ComfyUI output folder: ' +
+      files.map(f => `${f.filename} (${base}/view?${new URLSearchParams(f)})`).join(', ') + note, files[0].filename];
   }
   await stopTask(base, prompt_id);
-  return 'Stopped: it took too long. Nothing to show.  The picture will appear in the ComfyUI output folder.';
+  return ['Stopped: it took too long. Nothing to show.  The picture will appear in the ComfyUI output folder.'];
+}
+
+// a picture of the chat by the name the model knows it under
+function findPicture(image) {
+  const fs = require('fs'), path = require('path');
+  let text = String(image || '').trim().replace(/^\[image file:\s*|\]$/g, '').replace(/^`?(🖼 )?(chat-image:)?|`$/g, '');
+  try { text = decodeURIComponent(text); } catch {}
+  const wanted = path.basename(text);
+  // pictures of the chat and, next to them, the ones the user attached
+  const found = [IMAGES, path.join(path.dirname(IMAGES), 'imagesattached')].flatMap(dir => {
+    try { return fs.readdirSync(dir).filter(n => /\.(png|jpe?g|webp|bmp|gif)$/i.test(n)).map(n => ({ name: n, file: path.join(dir, n) })); }
+    catch { return []; }
+  });
+  const names = found.map(f => f.name);
+  const plain = s => s.toLowerCase().normalize('NFC').replace(/\.\w+$/, '').replace(/[^\p{L}\p{N}]+/gu, '');
+  const name = names.find(n => n === wanted) || names.find(n => plain(wanted) && plain(n) === plain(wanted));
+  if (!name) throw new Error(`no such picture: ${wanted}. The user has to attach it to a message. ` +
+    (names.length ? 'There are: ' + names.slice(-15).join(', ') : ''));
+  return found.find(f => f.name === name);
+}
+
+async function edit(input, signal, show) {
+  const fs = require('fs');
+  const { image, prompt, negative, checkpoint, steps, cfg, seed, filename, loras, format } = input;
+  const source = findPicture(image);
+  const px = v => Math.round(num(v, 0, 0, 2048));
+  const half = px(input.widen) / 2;
+  const sides = { left: px(input.left) + Math.floor(half), right: px(input.right) + Math.ceil(half), top: px(input.top), bottom: px(input.bottom) };
+  const extending = Object.values(sides).some(v => v > 0);
+  const areas = [].concat(input.areas || []).map(a => ({ x: Number(a?.x), y: Number(a?.y), width: Number(a?.width), height: Number(a?.height) }));
+  if (areas.length > 8 || areas.some(a => !Object.values(a).every(Number.isFinite) || a.width <= 0 || a.height <= 0)) throw new Error('"areas": at most 8 rectangles with x, y, width, height');
+  if (!extending && !areas.length) throw new Error('give left / right / top / bottom / widen to extend, or "areas" to redraw');
+  const percent = input.units === 'percent';
+
+  let kind = String(format || env.COMFY_FORMAT || 'jpg').toLowerCase().replace('jpeg', 'jpg');
+  if (kind !== 'png') kind = canJpg() ? 'jpg' : 'png';
+  const { base, ckpt } = await findComfy(String(checkpoint || CKPT));
+  const info = await (await fetch(base + '/object_info/SoulChatPrepareEdit')).json();
+  if (!info.SoulChatPrepareEdit) throw new Error('copy comfy_nodes/soulchat_image.py of the chat into ComfyUI/custom_nodes and restart ComfyUI');
+
+  const used = { negative: String(negative || 'worst quality, low quality, bad anatomy, watermark, text'),
+    seed: num(seed, Math.floor(Math.random() * 1e15), 0, Number.MAX_SAFE_INTEGER),
+    steps: Math.round(num(steps, Number(env.COMFY_STEPS) || 28, 1, 80)), cfg: num(cfg, Number(env.COMFY_CFG) || 5, 0, 30),
+    denoise: num(input.denoise, extending ? 0.9 : 0.85, 0.2, 1), feather: Math.round(num(input.feather, 24, 0, 256)) };
+  const node = (class_type, inputs) => ({ class_type, inputs });
+  const text = t => node('CLIPTextEncode', { text: t, clip: ['1', 1] });
+  const workflow = {
+    1: node('CheckpointLoaderSimple', { ckpt_name: ckpt }),
+    2: text('masterpiece, best quality, ' + String(prompt || '')),
+    3: text(used.negative),
+    8: node('SoulChatPrepareEdit', { data: fs.readFileSync(source.file).toString('base64'), ...sides,
+      areas: JSON.stringify(areas), percent, feather: used.feather }),
+    9: node('InpaintModelConditioning', { positive: ['2', 0], negative: ['3', 0], vae: ['1', 2], pixels: ['8', 0], mask: ['8', 1], noise_mask: true }),
+    10: node('DifferentialDiffusion', { model: ['1', 0] }),
+    5: node('KSampler', { model: ['10', 0], positive: ['9', 0], negative: ['9', 1], latent_image: ['9', 2], seed: used.seed,
+      steps: used.steps, cfg: used.cfg, sampler_name: 'euler_ancestral', scheduler: 'normal', denoise: used.denoise }),
+    14: node('VAEDecode', { samples: ['5', 0], vae: ['1', 2] }),
+    6: node('SoulChatFinishEdit', { original: ['8', 0], generated: ['14', 0], mask: ['8', 1], width: ['8', 2], height: ['8', 3] }),
+    7: node(kind === 'png' ? 'SaveImage' : 'PreviewImage', { images: ['6', 0], ...(kind === 'png' && { filename_prefix: baseName(filename) }) })
+  };
+  const usedLoras = await addLoras(base, workflow, loras);
+  const [result, saved = /\(file name: ([^\n]*)\) chat-image:/.exec(result)?.[1]] = await render(base, workflow, kind, signal, filename);
+  show('settings', settings({ type: [extending && 'outpaint', areas.length && 'inpaint'].filter(Boolean).join(' + '), file: saved, source: source.name,
+    ...(extending && sides), areas: areas.length ? JSON.stringify(areas) + (percent ? ' (percent)' : ' (px)') : undefined,
+    denoise: used.denoise, feather: used.feather, seed: used.seed, steps: used.steps, cfg: used.cfg, checkpoint: ckpt,
+    loras: usedLoras.map(l => `${l.name} (${l.strength})`).join(', ') }));
+  show('prompt', String(prompt || ''));
+  show('negative', used.negative);
+  return result;
 }
 
 const reply = (id, body) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, ...body }) + '\n');
@@ -463,7 +557,7 @@ input.on('line', async line => {
   if (m.method === 'initialize') return reply(m.id, { result: { protocolVersion: m.params.protocolVersion,
     capabilities: { tools: {} }, serverInfo: { name: 'comfy-image', version: '1.0' } } });
   if (m.method === 'ping') return reply(m.id, { result: {} });
-  if (m.method === 'tools/list') return reply(m.id, { result: { tools: [TOOL, LIST, AUDIO_TOOL] } });
+  if (m.method === 'tools/list') return reply(m.id, { result: { tools: [TOOL, LIST, AUDIO_TOOL, EDIT_TOOL] } });
   if (m.method !== 'tools/call') return reply(m.id, { error: { code: -32601, message: 'not supported' } });
   const control = new AbortController();
   running.set(m.id, control);
@@ -473,7 +567,7 @@ input.on('line', async line => {
     const seen = [];
     const show = (label, text) => seen.push({ type: 'text', text, annotations: { audience: ['user'] }, _meta: { 'soulchat/label': label } });
     const text = m.params.name === 'list_models' ? await listModels()
-      : await batch(m.params.name === 'generate_audio' ? audio : draw, input, control.signal, show);
+      : await batch({ generate_audio: audio, edit_image: edit }[m.params.name] || draw, input, control.signal, show);
     if (!control.signal.aborted) reply(m.id, { result: { content: [{ type: 'text', text }, ...seen] } });
   } catch (e) {
     if (!control.signal.aborted) reply(m.id, { result: { isError: true, content: [{ type: 'text', text: e.message }] } });
