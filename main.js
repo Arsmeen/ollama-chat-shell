@@ -136,6 +136,58 @@ let curVolume   = (cfg.tts[curProvider]?.volume ?? cfg.tts.volume ?? 100);
 function broadcast(channel, data){ BrowserWindow.getAllWindows()
   .forEach(w=>w.webContents.send(channel,data)); }
 
+/* ----- menu "Tools": the model's tools, to try them by hand ----- */
+let toolNames = [];
+async function refreshTools(){
+  const tools = require('./lib/tools');
+  await tools.ready(true);
+  const set = tools.load();
+  toolNames = set.list.map(t => t.function.name);
+  buildMenu();
+  return set;
+}
+function toolMenu(){
+  const open = name => { win.show(); send('ui:tool', name); };
+  const item = (name, label = name) => ({ label: label.replace(/&/g, '&&'), click: () => open(name) });
+  const servers = {};                                        // MCP tools are "server__tool"
+  for (const name of toolNames.filter(n => n.includes('__'))) {
+    const [server, ...rest] = name.split('__');
+    (servers[server] ??= []).push(item(name, rest.join('__')));
+  }
+  return [
+    { label:'Test tools…', click: () => open('') },
+    { type:'separator' },
+    ...toolNames.filter(n => !n.includes('__')).map(n => item(n)),
+    ...Object.entries(servers).map(([label, submenu]) => ({ label: 'MCP: ' + label, submenu })),
+    { type:'separator' },
+    { label:'Refresh the list', click: () => refreshTools().then(set => send('chat:notice', set.notice)).catch(e => send('chat:notice', '⚠️ ' + e.message)) }
+  ];
+}
+
+let testRun = null;                                          // the tool being tried right now
+ipcMain.handle('tool:list', async () => (await refreshTools()).list.map(t => t.function));
+ipcMain.handle('tool:stop', () => testRun?.abort());
+// the same way as for the model: confirmations, folder rules and Cancel work alike
+ipcMain.handle('tool:run', async (_e, { name, args }) => {
+  if (testRun) return { error: 'A tool is already running.' };
+  testRun = new AbortController();
+  const { signal } = testRun;
+  try {
+    const tools = require('./lib/tools');
+    await tools.ready();
+    const set = tools.load();
+    if (!set.list.some(t => t.function.name === name)) return { error: 'This tool is not available now.' };
+    if (set.needsVram(name)) {
+      if (currentStream) return { error: 'A reply is being written and this tool needs the video memory: try after it.' };
+      if (cfg.free_vram_for_tools !== false) await unload(cfg.model, signal);
+    }
+    const images = [], shown = [];
+    const result = await set.run(name, args, signal, images, shown);
+    return { result, images, shown };
+  } catch (e) { return { error: e.message }; }
+  finally { testRun = null; }
+});
+
 function buildMenu(){
   const haveOA = !!cfg.tts.OpenAI?.token;
   const haveEL = !!cfg.tts.ElevenLabs?.token;
@@ -187,7 +239,7 @@ function buildMenu(){
       {label:'Edit colors file', click(){ theme.save(); shell.openPath(theme.file()); }},
       {label:'Apply colors file', click(){ broadcast('ui:theme',theme.current()); buildMenu(); }}
     ]
-  }];
+  }, { label:'Tools', submenu: toolMenu() }];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
@@ -368,8 +420,7 @@ async function doPrepare() {
     send('chat:history', history.loadDayEntries(cfg));
     prompt0 = loadPrompt();                       // View -> Reload picks up edited prompt files
     if (prompt0.notice) send('chat:notice', prompt0.notice);
-    const tools = require('./lib/tools');
-    tools.ready(true).then(() => send('chat:notice', tools.load().notice));
+    refreshTools().then(set => send('chat:notice', set.notice));
     //console.log('a');
   } else {
     send('model:wrong');

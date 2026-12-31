@@ -160,6 +160,25 @@ body * {font-family:Arial,Helvetica,sans-serif,"Segoe UI Emoji","Apple Color Emo
 .bubble.ring::after{content:'';position:absolute;top:0;right:0;width:6px;height:6px;border-radius:50%;background:#d93025;}
 .right-buttons:has(#unclear:not([hidden])) .send-row{flex:0 1 32px;min-height:0;}
 .right-buttons:has(#unclear:not([hidden])) .send-row #send{height:auto;}
+#toolTester{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;}
+#toolTester[hidden]{display:none;}
+.tt-box{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:10px 12px;width:88%;max-height:90%;overflow-y:auto;font-size:0.75rem;display:flex;flex-direction:column;gap:6px;}
+.tt-box>*{flex-shrink:0;}
+.tt-row{display:flex;gap:6px;align-items:center;}
+.tt-actions{position:sticky;bottom:-10px;background:var(--bg);padding:6px 0;}
+.tt-row select{flex:1;}
+.tt-box input,.tt-box textarea,.tt-box select{background:var(--input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:3px 5px;font-size:0.75rem;box-sizing:border-box;}
+.tt-box textarea{width:100%;resize:vertical;font-family:monospace;}
+.tt-box button{background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:4px 10px;cursor:pointer;}
+.tt-box button:disabled{opacity:.4;cursor:default;}
+.tt-about{white-space:pre-wrap;opacity:.75;max-height:70px;overflow-y:auto;}
+.tt-field{display:flex;flex-direction:column;gap:2px;margin-bottom:5px;}
+.tt-name{font-weight:bold;}
+.tt-hint{opacity:.65;font-size:0.65rem;}
+.tt-copy{align-self:flex-end;}
+.tt-out{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--code-bg);color:var(--code-text);border:1px solid var(--border);border-radius:4px;padding:6px;margin:0;min-height:2em;max-height:260px;overflow-y:auto;user-select:text;}
+.tt-media{display:flex;flex-direction:column;gap:6px;align-items:flex-start;}
+.tt-media img{max-width:100%;max-height:220px;border-radius:4px;}
 #attach.drag-over{
   outline:2px dashed #007bff; outline-offset:1px; background:#d6ecff;
 }
@@ -445,5 +464,6 @@ body.blur .gen-img:not(.shown){filter:blur(18px);cursor:pointer;}
 
 <script src="parser.js"></script>
 <script src="renderer.js"></script>
+<script src="tooltester.js"></script>
 </body>
 </html>

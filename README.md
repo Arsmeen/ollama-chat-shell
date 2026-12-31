@@ -116,6 +116,10 @@ Put LoRA files into `ComfyUI/models/loras` and describe their trigger words in `
 
 Copy `comfy_nodes/soulchat_image.py` into `ComfyUI/custom_nodes` and restart ComfyUI. `edit_image` then extends a picture to any side or redraws rectangles of it; other pixels stay as they were. An attached picture that is not in `chat_history/images` yet is copied to `chat_history/imagesattached`; the copy goes to the recycle bin when you take the attachment back or delete its message and nothing else uses it (leftovers are removed at start); in a sent message each one is an icon (hover: name, click: copy the name).
 
+## Trying the tools by hand
+
+The menu **Tools** lists what the model can call now. A click opens a window with the tool's parameters; **Run** calls it exactly as the model would (confirmations, folder rules, auto-start of programs, size limit of the answer) and shows the answer, pictures and audio. **Cancel** stops it. Nothing of it goes into the history or the context.
+
 ## Protected folders
 
 `"blocked_folders"` in tools.json lists folders the file tools and the Docker sandbox never open, even with access given earlier. An entry means the folder and the files right in it; its subfolders work as usual (access is asked). `Windows` = a folder of this name anywhere, `*:\\` = any drive root, `%APPDATA%` = that folder, `*` = one folder name, a trailing `\\**` = everything below too. home_dir is never blocked. **Not covered:** `run_command` with `command_sandbox: "free"` and MCP servers of other programs.
