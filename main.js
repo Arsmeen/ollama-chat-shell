@@ -58,13 +58,31 @@ const toBin = file => shell.trashItem(file);
 ipcMain.handle('image:attach', (_e, picture) => attachments.store(cfg, picture));
 ipcMain.handle('image:release', (_e, name) => attachments.release(cfg, name, toBin));
 app.whenReady().then(() => attachments.cleanup(cfg, toBin));
+/* ---------- "download" buttons: the folder used last time, pictures and music apart ---------- */
+const saveDirsFile = () => path.resolve(cfg.history_dir || './chat_history', 'save-dirs.json');
+function saveDirs() {
+  try { return JSON.parse(fs.readFileSync(saveDirsFile(), 'utf8')) || {}; } catch { return {}; }
+}
+// asks where to save; returns the chosen path, or nothing if the dialog was closed
+async function askWhereToSave(sender, kind, name) {
+  const { dialog } = require('electron');
+  let dir = saveDirs()[kind];
+  try { if (!fs.statSync(dir).isDirectory()) dir = null; } catch { dir = null; }   // removed, or a drive is gone
+  const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(sender),
+    { defaultPath: path.join(dir || app.getPath(kind), name) });
+  if (r.canceled || !r.filePath) return null;
+  try {
+    fs.mkdirSync(path.dirname(saveDirsFile()), { recursive: true });
+    fs.writeFileSync(saveDirsFile(), JSON.stringify({ ...saveDirs(), [kind]: path.dirname(r.filePath) }, null, 2));
+  } catch (e) { console.warn('[save]', e.message); }     // the file is still saved
+  return r.filePath;
+}
+
 ipcMain.handle('audio:get', (_e, url) => fs.promises.readFile(audioFile(url)));
 ipcMain.handle('audio:save', async (e, url) => {
-  const { dialog } = require('electron');
   const from = audioFile(url);
-  const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender),
-    { defaultPath: path.join(app.getPath('music'), path.basename(from)) });
-  if (!r.canceled && r.filePath) await fs.promises.copyFile(from, r.filePath);
+  const to = await askWhereToSave(e.sender, 'music', path.basename(from));
+  if (to) await fs.promises.copyFile(from, to);
 });
 const browser = require('./lib/tools/browser.js');
 app.on('will-quit', () => browser.kill());
@@ -118,10 +136,8 @@ ipcMain.handle('picture:get', async (_e, url) => {
 ipcMain.handle('picture:save', async (e, url) => {
   const p = await getPicture(url);
   const name = pictureName(url);
-  const { dialog } = require('electron');
-  const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender),
-    { defaultPath: path.join(app.getPath('pictures'), name) });
-  if (!r.canceled && r.filePath) await fs.promises.writeFile(r.filePath, p.data);
+  const to = await askWhereToSave(e.sender, 'pictures', name);
+  if (to) await fs.promises.writeFile(to, p.data);
 });
 ipcMain.handle('cfg:parser', () => parserRules);
 

@@ -154,7 +154,51 @@ The menu **Tools** lists what the model can call now. A click opens a window wit
 
 **Ollama:** the `ollama` entry (`needed_by: ["ollama"]`) runs `ollama serve` without a window when the chat starts and nothing answers, so the Ollama app and its window are not needed; it ends together with the chat. Settings made in the Ollama app are not used then. `"env": {"OLLAMA_MODELS": "..."}` in the entry is **optional**: it is needed only if your models are not in the standard folder (`%USERPROFILE%\.ollama\models`) and the `OLLAMA_MODELS` environment variable is not set in Windows. The example value `C:/path/to/...` is ignored. `path` may use `%VARIABLES%`.
 
-Comfy Desktop has no headless mode, so the `comfy` entry runs the ComfyUI server itself with the Python of your installation. Take the command line from the running one (PowerShell), then close Comfy Desktop's instance: `Get-CimInstance Win32_Process -Filter "name='python.exe'" | ? CommandLine -match 'main.py' | % CommandLine`. The first part is `path`, the rest goes into `args` one by one. ComfyUI on port 8000 would collide with Unreal's MCP server.
+### Filling in the "comfy" entry
+
+Comfy Desktop has no headless mode, so the `comfy` entry runs the ComfyUI server itself, with the Python of your installation. The easiest way to get the right values is to copy them from a running ComfyUI.
+
+1. Start ComfyUI the usual way (e.g. Comfy Desktop) and wait until it has loaded.
+2. Run in PowerShell:
+
+```powershell
+Get-CimInstance Win32_Process -Filter "name='python.exe'" | Where-Object CommandLine -match 'main.py' | ForEach-Object CommandLine
+```
+
+The same line may appear twice (the Python of a `.venv` starts a child process): one is enough. It looks like this:
+
+```
+D:\Comfy\Installs\ComfyUI\.venv\Scripts\python.exe -s ComfyUI\main.py --enable-manager --extra-model-paths-config "C:\Users\<you>\AppData\Roaming\Comfy Desktop\instance-model-paths\inst-<id>.yaml" --input-directory D:\Comfy\Shared\input --output-directory D:\Comfy\Shared\output
+```
+
+3. Put it into config.json -> `apps`:
+
+```json
+"comfy": {
+  "path": "D:/Comfy/Installs/ComfyUI/.venv/Scripts/python.exe",
+  "cwd": "D:/Comfy/Installs/ComfyUI",
+  "args": [
+    "-s", "ComfyUI/main.py",
+    "--port", "8188",
+    "--disable-auto-launch",
+    "--enable-manager",
+    "--extra-model-paths-config", "C:/Users/<you>/AppData/Roaming/Comfy Desktop/instance-model-paths/inst-<id>.yaml",
+    "--input-directory", "D:/Comfy/Shared/input",
+    "--output-directory", "D:/Comfy/Shared/output"
+  ],
+  "hidden": true,
+  "needed_by": ["comfy"],
+  "url": "http://127.0.0.1:8188/system_stats"
+}
+```
+
+- The first part of the line is `path`, the rest goes into `args`, one element each. Use `/` or `\\` in paths; a path with spaces stays one element, without extra quotes.
+- `cwd` is needed when `main.py` is given with a relative path: it is the folder that path starts from.
+- Keep the arguments with your models, input and output folders, otherwise the hidden ComfyUI may not see your checkpoints. `--feature-flag ...`, `--enable-assets` and `--enable-agent` belong to the desktop interface and can be left out.
+- Use the same port in `args` and `url`. Port 8000 would collide with Unreal's MCP server.
+- The name of the yaml file belongs to that installation: update it if you install anew.
+
+4. Close Comfy Desktop completely (the tray icon too), restart the chat and run `start_app` with `name: comfy` from the **Tools** menu. The first start may take a couple of minutes. While another ComfyUI holds the port, the chat uses that one and cannot restart it.
 
 ## Blender and Unreal Engine (MCP)
 
@@ -259,6 +303,8 @@ Workflows for ComfyUI itself (the chat does not need them): [text to music](http
 The model may set `filename`, `max_duration` (10-900, default 120), `seed`, `steps`, `cfg`, sampling values and more; `generate_image` takes `filename` and `seed` too. A taken name gets a number: `name (2).mp3`.
 
 ## Tool frames, players and sound
+
+The save button of a picture or a track opens the folder used last time (pictures and music are remembered apart, in `chat_history/save-dirs.json`).
 
 Every picture and track made by `generate_image` / `generate_audio` has an **ⓘ** button next to Save and Attach: it opens frames with the prompts and the settings actually used (with **copy**), hidden by default. They are saved in the history but not sent back to the model. For other MCP servers: a text content with `"annotations": { "audience": ["user"] }` is shown the same way (`_meta["soulchat/label"]` names the frame).
 
