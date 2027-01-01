@@ -2,7 +2,7 @@
   "enabled": ["get_time", "web_search", "web_fetch", "download_file", "make_links", "list_dir", "read_file", "file_info", "write_file", "manage_files", "view_image", "run_command", "start_app", "screenshot", "browser_open", "browser_read", "browser_action", "browser_screenshot", "browser_close", "tor_new_ip"],
   "screenshot_sound": true,
   "proxy": "socks5://127.0.0.1:9050",
-  "browser": { "path": "", "headless": true, "lang": "en-US", "close_after_sec": 0 },
+  "browser": { "path": "", "headless": true, "lang": "en-US", "close_after_sec": 0, "downloads": true },
   "tor": { "control_port": 9051, "password": "" },
   "search_url": "https://html.duckduckgo.com/html/?q={query}",
   "home_dir": "./llm-home",
