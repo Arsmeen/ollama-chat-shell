@@ -116,6 +116,28 @@ Put LoRA files into `ComfyUI/models/loras` and describe their trigger words in `
 
 Copy `comfy_nodes/soulchat_image.py` into `ComfyUI/custom_nodes` and restart ComfyUI. `edit_image` then extends a picture to any side or redraws rectangles of it; other pixels stay as they were. An attached picture that is not in `chat_history/images` yet is copied to `chat_history/imagesattached`; the copy goes to the recycle bin when you take the attachment back or delete its message and nothing else uses it (leftovers are removed at start); in a sent message each one is an icon (hover: name, click: copy the name).
 
+## Browser
+
+`browser_open`, `browser_read`, `browser_action`, `browser_screenshot`, `browser_close` (tools.json `"enabled"`) drive the Chrome or Edge installed on the computer (puppeteer + stealth plugin, nothing is downloaded), only through `"proxy"`, in a temporary profile. It starts with the first use and stays open, with its page, until the queue of messages is answered; Cancel and quitting the chat close it. Settings in tools.json -> `"browser"`: `path` (empty = find Chrome, then Edge), `headless` (`false` shows the window), `lang`, `close_after_sec` (keep it open this long after the last reply), `timeout_sec`. Screenshots go to `chat_history/screens/<date>/Browser_<site>_<time>.jpg`. Opening, clicking and typing are confirmed like web requests (`confirm_web`). Downloads are refused. Stealth makes captchas rarer, it does not remove them; Tor exits get them often.
+
+Only when asked, the model shows the browser (`browser_open` `visible`, or `browser_action` `window`: show, maximize, fullscreen, minimize, normal, hide). A visible window stays open after the replies.
+
+## New Tor address
+
+`tor_new_ip` sends `NEWNYM` to Tor's control port (tools.json `"tor": { "control_port": 9051, "password": "" }`; 9151 for Tor Browser) and closes the browser. Start Tor with `--ControlPort 9051 --CookieAuthentication 1` (`apps.tor.args`, see config.json). Without a control port, a tor started by the chat is restarted instead.
+
+## Unloading the model for tools
+
+`vram_delay_ms` (config.json, default 1000): a tool that ends or fails sooner does not cost an unload. `vram_probe` (default true): first a trial run, then the unload, then the real run; the ComfyUI tools check everything in the trial without starting a task, other tools are run for the delay and cancelled. With `false` the model is unloaded while the tool is already running.
+
+## Programs: status and restart
+
+`start_app` also takes `action`: `status` (with the answer of the app's `url`) and `restart` (only a program the chat has started).
+
+## Upscale, refine, inpaint options
+
+`upscale_image` (plain resizing and / or an AI upscaler from `ComfyUI/models/upscale_models`, optional diffusion redraw in tiles) and `refine_image` (img2img). `edit_image` has `context`, `fill`, `focus`, `grow`, `sampler`, `scheduler` and `seamless`. **Copy the new `comfy_nodes/soulchat_image.py` into `ComfyUI/custom_nodes` again.** `seamless` and `fill: "inpaint"` also need the custom nodes [comfyui-inpaint-nodes](https://github.com/Acly/comfyui-inpaint-nodes) with model files in `ComfyUI/models/inpaint`: `fooocus_inpaint_head.pth` and `inpaint_v26.fooocus.patch` (seamless, SDXL only), `big-lama.pt` or a MAT model (fill).
+
 ## Trying the tools by hand
 
 The menu **Tools** lists what the model can call now. A click opens a window with the tool's parameters; **Run** calls it exactly as the model would (confirmations, folder rules, auto-start of programs, size limit of the answer) and shows the answer, pictures and audio. **Cancel** stops it. Nothing of it goes into the history or the context.

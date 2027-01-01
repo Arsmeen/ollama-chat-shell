@@ -818,6 +818,7 @@ let queue = [];                // waiting: {id, input, files, codeFiles, reasoni
 let view = 'draft';            // what the input shows: 'draft' | 'running' | id of a waiting one
 let draft = { input: '', files: [], codeFiles: [] };       // the draft while something else is shown
 let paused = false;            // after Cancel or an error nothing is sent by itself
+let queueBusy = false;         // messages are being answered; its end is told to the app (browser tools)
 let bellDue = false;           // a reply of the running queue used tools
 let nextId = 1;
 
@@ -862,6 +863,7 @@ function openBubble(target){
 const leaveSent = () => { if(view === 'running') openBubble('draft'); };
 
 function paintSend(){
+  if(queueBusy && !generating && !queue.length){ queueBusy = false; window.api.queueIdle(); }
   const cancel = view === 'running' || (view === 'draft' && generating && !sendable(snapshot()));
   sendB.textContent = cancel ? 'Cancel' : 'Send';
   sendB.classList.toggle('cancel', cancel);
@@ -970,7 +972,7 @@ function start(item){
   if(!document.body.classList.contains('pinned')) setNavOpen(false);
   stick = true;
   streamDiv=add('','assistant');
-  generating=true; setSendButton();
+  generating=true; queueBusy=true; setSendButton();
   window.api.send({ text, images: pictures.map(f=>f.data), reasoning: item.reasoning });
 }
 

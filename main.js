@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, Tray, Menu, shell } = require('electron');
 const path = require('path');
 const fs   = require('fs');
 
-const { configure: configureOllama, configureRules, getBaseUrl, isServerUp, ensureModel, askStream, generateStream, isLoaded, load, unload } = require('./lib/ollama.js');
+const { configure: configureOllama, configureRules, getBaseUrl, isServerUp, ensureModel, askStream, generateStream, isLoaded, load, unload, freeFor } = require('./lib/ollama.js');
 const history = require('./lib/history.js');
 
 /* ---------- config ---------- */
@@ -66,6 +66,9 @@ ipcMain.handle('audio:save', async (e, url) => {
     { defaultPath: path.join(app.getPath('music'), path.basename(from)) });
   if (!r.canceled && r.filePath) await fs.promises.copyFile(from, r.filePath);
 });
+const browser = require('./lib/tools/browser.js');
+app.on('will-quit', () => browser.kill());
+ipcMain.on('queue:idle', () => browser.idle());       // no more messages to answer: close the browser
 const apps = require('./lib/tools/apps.js');
 apps.configure(cfg.apps);                    // programs the model may start and look at
 app.whenReady().then(() => apps.autostart());
@@ -179,10 +182,9 @@ ipcMain.handle('tool:run', async (_e, { name, args }) => {
     if (!set.list.some(t => t.function.name === name)) return { error: 'This tool is not available now.' };
     if (set.needsVram(name)) {
       if (currentStream) return { error: 'A reply is being written and this tool needs the video memory: try after it.' };
-      if (cfg.free_vram_for_tools !== false) await unload(cfg.model, signal);
     }
     const images = [], shown = [];
-    const result = await set.run(name, args, signal, images, shown);
+    const result = await set.run(name, args, signal, images, shown, set.needsVram(name) ? freeFor(cfg.model, signal) : null);
     return { result, images, shown };
   } catch (e) { return { error: e.message }; }
   finally { testRun = null; }
@@ -313,6 +315,7 @@ function createWindow() {
   });
 
   win.webContents.on('did-finish-load', () => {
+    browser.idle();                               // a reload drops the queue
     send('app:config', cfg);
     //console.log('[main] app:config sent after did-finish-load');
   });
@@ -462,6 +465,7 @@ ipcMain.handle('chat:cancel', () => {
   const s = currentStream;
   currentStream = null;
   s.abort();
+  browser.close().catch(e => console.warn('[browser]', e.message));
   isGenerating = false;
   setTrayFlag('writing', false);
   setTrayFlag('waiting', false);
@@ -495,6 +499,7 @@ ipcMain.handle('history:remove', async (_e, { ts, withFiles, keep = [] }) => {
 
 ipcMain.handle('chat:send', async (_e, { text, images, reasoning = 1 }) => {
   if (currentStream) return 'busy';   // one reply at a time (the UI blocks Send while generating)
+  browser.busy();
   const useGen = cfg.generate_with_images && images?.length;
   const mesInclIfImg = cfg.image_include_messages ?? 0;
   const allCtx = history.loadContext(cfg); // message history (capped by history_max_chars)

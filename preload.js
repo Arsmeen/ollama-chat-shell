@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('api', {
   modelState:  () => ipcRenderer.invoke('model:state'),    // -> { loaded, task }
   modelLoad:   () => ipcRenderer.invoke('model:load'),
   modelUnload: () => ipcRenderer.invoke('model:unload'),
+  queueIdle: () => ipcRenderer.send('queue:idle'),      // nothing is being answered or waiting
   cancel:    () => ipcRenderer.invoke('chat:cancel'),    // -> true if a running reply was stopped
 
   onChunk: fn => ipcRenderer.on('chat:chunk',   (_e,t)=>fn(t)),

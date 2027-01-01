@@ -1,10 +1,27 @@
-// Small MCP server (stdio): one tool that draws a picture with a running ComfyUI.
+// Small MCP server (stdio): pictures (draw, edit, upscale, refine) and music with a running ComfyUI.
 const env = process.env;
 const CKPT = env.COMFY_CHECKPOINT || 'novaAnimeXL_ilV190.safetensors';
 const URLS = env.COMFY_URL ? [env.COMFY_URL] : ['http://127.0.0.1:8188', 'http://127.0.0.1:8000'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-const VRAM = { 'soulchat/vram': true };       // the chat unloads its model before these tools
+// the chat unloads its model before these tools; first it asks for a dry run: every check, no task in ComfyUI
+const VRAM = { 'soulchat/vram': true, 'soulchat/dry': true };
+const DRY = new Error('dry run');
+// what ComfyUI would refuse at once: a missing node or a value that is not in its list
+async function check(base, workflow) {
+  const info = await (await fetch(base + '/object_info', { signal: AbortSignal.timeout(30000) })).json();
+  for (const { class_type, inputs } of Object.values(workflow)) {
+    if (!info[class_type]) throw new Error(`ComfyUI has no node ${class_type}`);
+    const known = { ...info[class_type].input?.required, ...info[class_type].input?.optional };
+    for (const [name, value] of Object.entries(inputs)) {
+      const spec = known[name];
+      const list = Array.isArray(spec?.[0]) ? spec[0] : spec?.[0] === 'COMBO' ? spec[1]?.options : null;
+      if (list && typeof value === 'string' && !list.includes(value))
+        throw new Error(`${class_type}: no such ${name} "${value}". There are: ${list.slice(0, 40).join(', ') || 'none'}`);
+    }
+  }
+}
+const dryEnd = async (base, workflow) => { await check(base, workflow); throw DRY; };
 const ITEMS = what => ({ type: 'array', items: { type: 'object' },
   description: `several ${what} at once (at most 20): a list of objects with the same parameters; common ones may stay outside` });
 const TOOL = {
@@ -44,10 +61,43 @@ const EDIT_TOOL = {
     units: { type: 'string', enum: ['px', 'percent'], description: 'of areas, default px' },
     denoise: { type: 'number', description: '0.2-1: how freely it is redrawn; default 0.9 extending, 0.85 areas' },
     feather: { type: 'integer', description: 'soft edge in pixels, default 24' },
+    grow: { type: 'integer', description: 'make the areas larger by this many pixels, default 0' },
+    context: { type: 'string', enum: ['auto', 'selection', 'entire', 'custom'], description: 'what the model sees: auto = areas with some surroundings (default), selection = only the areas, entire = whole picture (default when extending), custom = context_area' },
+    context_area: { type: 'object', description: 'for context custom: {x,y,width,height} in the same units as areas' },
+    fill: { type: 'string', enum: ['auto', 'none', 'neutral', 'blur', 'border', 'inpaint'], description: 'what is put into the area before drawing: none = keep it, neutral = grey, blur, border = colours of the surroundings, inpaint = erased by an inpaint model' },
+    seamless: { type: 'boolean', description: 'use the Fooocus inpaint model (SDXL only) so the result blends in better' },
+    focus: { type: 'boolean', description: 'the prompt describes only the area, not the whole picture' },
+    context_prompt: { type: 'string', description: 'with focus: what is around the area' },
+    base_size: { type: 'integer', description: 'native size of the model, default 1024; 640 for SD 1.5' },
+    sampler: { type: 'string', description: 'default euler_ancestral' }, scheduler: { type: 'string', description: 'default normal' },
     checkpoint: { type: 'string' }, loras: TOOL.inputSchema.properties.loras,
     steps: { type: 'integer' }, cfg: { type: 'number' }, seed: { type: 'integer' }, filename: { type: 'string' },
     format: { type: 'string', enum: ['jpg', 'png'] } }, required: ['image', 'prompt'] }
 };
+/* ---------- upscale and refine ---------- */
+const PICTURE = {
+  image: { type: 'string', description: 'file name of an attached (\"[image file: name]\") or earlier made picture' },
+  scale: { type: 'number', description: 'how many times larger (0.25-8)' },
+  width: { type: 'integer', description: 'target width instead of scale (height follows if not given)' }, height: { type: 'integer' },
+  method: { type: 'string', enum: ['lanczos', 'bicubic', 'bilinear', 'area', 'nearest-exact'], description: 'plain resizing, default lanczos' },
+  upscale_model: { type: 'string', description: 'AI upscaler file from list_models (e.g. 4x-UltraSharp.pth)' },
+  denoise: { type: 'number', description: 'diffusion redraw of details, 0 = off; 0.2-0.4 keeps the picture, above 0.5 changes it' },
+  prompt: { type: 'string', description: 'what is on the picture, English tags (used when denoise > 0)' }, negative: { type: 'string' },
+  checkpoint: { type: 'string' }, loras: TOOL.inputSchema.properties.loras,
+  steps: { type: 'integer' }, cfg: { type: 'number' }, seed: { type: 'integer' },
+  sampler: { type: 'string', description: 'default euler_ancestral' }, scheduler: { type: 'string', description: 'default normal' },
+  tile_size: { type: 'integer', description: 'large pictures are redrawn in tiles of this size (512-2048, default 1024; 640 for SD 1.5)' },
+  overlap: { type: 'integer', description: 'overlap of the tiles, default 128' },
+  sharpen: { type: 'number', description: '0-2, default 0' },
+  filename: { type: 'string' }, format: { type: 'string', enum: ['jpg', 'png'] }
+};
+const UPSCALE_TOOL = { _meta: VRAM, name: 'upscale_image',
+  description: 'Make a picture larger (default 2x), with an AI upscaler and / or a diffusion redraw of the details (denoise).',
+  inputSchema: { type: 'object', properties: PICTURE, required: ['image'] } };
+const REFINE_TOOL = { _meta: VRAM, name: 'refine_image',
+  description: 'Redraw an existing picture as a whole (img2img): add detail or change the style, keeping the composition. Same size unless scale is given.',
+  inputSchema: { type: 'object', properties: PICTURE, required: ['image', 'prompt'] } };
+
 const AUDIO = env.SOULCHAT_AUDIO || require('path').resolve('chat_history', 'audio');
 const AUDIO_TOOL = {
   _meta: VRAM,
@@ -182,7 +232,7 @@ async function audio(input, signal, show) {
   return `Track saved: ${path.join(AUDIO, 'output', name)} (file name: ${name}, seed ${s}) chat-audio:${encodeName('output/' + name)}`;
 }
 
-const LIST = { name: 'list_models', description: 'List the image models (checkpoints) and LoRAs ComfyUI has right now.',
+const LIST = { name: 'list_models', description: 'List the image models (checkpoints), LoRAs and upscalers ComfyUI has right now.',
   inputSchema: { type: 'object', properties: {} } };
 
 async function checkpoints(url) {
@@ -227,7 +277,8 @@ async function listModels() {
     try {
       const models = (await checkpoints(url)).join('\n') || 'no checkpoints';
       const loras = await loraNames(url).catch(() => []);
-      return `Checkpoints:\n${models}\n\nLoRAs:\n${loras.join('\n') || 'none'}`;
+      const upscalers = await options(url, 'UpscaleModelLoader', 'model_name').catch(() => []);
+      return `Checkpoints:\n${models}\n\nLoRAs:\n${loras.join('\n') || 'none'}\n\nUpscalers:\n${upscalers.join('\n') || 'none'}`;
     } catch {}
   }
   throw new Error('ComfyUI is not running at ' + URLS.join(' or '));
@@ -261,12 +312,12 @@ async function stopTask(base, id) {
   await post(base + '/interrupt', { prompt_id: id }).catch(() => {});     // with the id: other tasks go on
 }
 
-async function drawPrivate(base, workflow, kind, signal, filename) {
+async function drawPrivate(base, workflow, kind, signal, filename, seconds) {
   if (typeof WebSocket === 'undefined') throw new Error('private mode needs Node.js 22 or newer (or add "--experimental-websocket" before the script in "args")');
   const info = await (await fetch(base + '/object_info/SaveImageWebsocket')).json();
   if (!info.SaveImageWebsocket) throw new Error('this ComfyUI has no SaveImageWebsocket node; nothing was drawn. COMFY_PRIVATE=0 draws with ordinary files');
   workflow[7] = { class_type: 'SaveImageWebsocket', inputs: { images: ['6', 0] } };
-  const pictures = await runTask(base, workflow, signal, 280000, (b, node) => {
+  const pictures = await runTask(base, workflow, signal, seconds * 1000, (b, node) => {
     // 4 bytes event, 4 bytes picture format, the PNG
     return node === '7' && b.readUInt32BE(0) === 1 && b.readUInt32BE(4) === 2 ? b.subarray(8) : null;
   });
@@ -277,6 +328,15 @@ let batching = 0;                       // inside a batch the ComfyUI models sta
 const freeComfy = url => post(url + '/free', { unload_models: true, free_memory: true }).catch(() => {});
 // many pictures or tracks in one call, without the chat model in between
 async function batch(make, input, signal, show) {
+  if (signal.dry) {                                     // worth unloading if at least one item can run
+    const { items, ...common } = input;
+    const errors = [];
+    for (const item of Array.isArray(items) && items.length ? items.slice(0, 20) : [{}]) {
+      try { await make({ ...common, ...item }, signal, show); return 'ok'; }
+      catch (e) { if (e === DRY) return 'ok'; errors.push(e.message); }
+    }
+    throw new Error(errors.join('\n'));
+  }
   if (!Array.isArray(input.items) || !input.items.length) return make(input, signal, show);
   if (input.items.length > 20) throw new Error('at most 20 items in one call');
   const { items, ...common } = input, done = [];
@@ -296,6 +356,7 @@ async function batch(make, input, signal, show) {
 
 // runs a workflow and collects what it sends over the websocket; nothing stays in ComfyUI's history
 async function runTask(base, workflow, signal, ms, take) {
+  if (signal.dry) await dryEnd(base, workflow);
   const clientId = require('crypto').randomUUID();
   const ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws?clientId=${clientId}`);
   ws.binaryType = 'arraybuffer';
@@ -441,18 +502,19 @@ async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, f
 }
 
 // runs a picture workflow (node 6 = the finished picture, node 7 = saving) and keeps the result
-async function render(base, workflow, kind, signal, filename, note = '') {
+async function render(base, workflow, kind, signal, filename, note = '', seconds = 280) {
+  if (signal.dry) await dryEnd(base, workflow);
   if (PRIVATE) {
     if (kind === 'webp') { kind = 'jpg'; note = ' WEBP is not possible without files in ComfyUI, made a JPG.'; }
     if (kind === 'jpg' && !canJpg()) { kind = 'png'; note = ' Saved as PNG: run "npm install" to get JPG.'; }
-    return [await drawPrivate(base, workflow, kind, signal, filename) + note];
+    return [await drawPrivate(base, workflow, kind, signal, filename, seconds) + note];
   }
   const res = await fetch(base + '/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt: workflow }) });
   if (!res.ok) throw new Error('ComfyUI refused the task: ' + (await res.text()).slice(0, 600));
   const { prompt_id } = await res.json();
 
-  for (let i = 0; i < 280; i++) {                        // the chat waits 300 s for a tool
+  for (let i = 0; i < seconds; i++) {
     await sleep(1000);
     if (signal.aborted) { await stopTask(base, prompt_id); throw new Error('cancelled'); }
     const job = (await (await fetch(`${base}/history/${prompt_id}`)).json())[prompt_id];
@@ -489,6 +551,21 @@ function findPicture(image) {
   return found.find(f => f.name === name);
 }
 
+const NODES = 'copy the new comfy_nodes/soulchat_image.py of the chat into ComfyUI/custom_nodes and restart ComfyUI';
+const yes = v => v === true || v === 'true';
+// options of a node of this ComfyUI, [] if there is no such node
+async function options(base, type, input) {
+  const list = (await (await fetch(`${base}/object_info/${type}`)).json())[type]?.input.required[input];
+  return !list ? [] : Array.isArray(list[0]) ? list[0] : list[1]?.options || [];
+}
+// Fooocus inpaint and the inpaint (erase) models come from the custom nodes "comfyui-inpaint-nodes"
+async function inpaintFiles(base, type, input, pattern) {
+  const found = (await options(base, type, input)).find(n => pattern.test(n));
+  if (!found) throw new Error('this needs the custom nodes "comfyui-inpaint-nodes" (github.com/Acly/comfyui-inpaint-nodes) and ' +
+    `their model files in ComfyUI/models/inpaint (not found: ${pattern.source})`);
+  return found;
+}
+
 async function edit(input, signal, show) {
   const fs = require('fs');
   const { image, prompt, negative, checkpoint, steps, cfg, seed, filename, loras, format } = input;
@@ -506,12 +583,21 @@ async function edit(input, signal, show) {
   if (kind !== 'png') kind = canJpg() ? 'jpg' : 'png';
   const { base, ckpt } = await findComfy(String(checkpoint || CKPT));
   const info = await (await fetch(base + '/object_info/SoulChatPrepareEdit')).json();
-  if (!info.SoulChatPrepareEdit) throw new Error('copy comfy_nodes/soulchat_image.py of the chat into ComfyUI/custom_nodes and restart ComfyUI');
+  if (!info.SoulChatPrepareEdit?.input.required.context) throw new Error(NODES);
 
   const used = { negative: String(negative || 'worst quality, low quality, bad anatomy, watermark, text'),
     seed: num(seed, Math.floor(Math.random() * 1e15), 0, Number.MAX_SAFE_INTEGER),
     steps: Math.round(num(steps, Number(env.COMFY_STEPS) || 28, 1, 80)), cfg: num(cfg, Number(env.COMFY_CFG) || 5, 0, 30),
-    denoise: num(input.denoise, extending ? 0.9 : 0.85, 0.2, 1), feather: Math.round(num(input.feather, 24, 0, 256)) };
+    denoise: num(input.denoise, input.fill === 'neutral' || input.fill === 'inpaint' ? 1 : extending ? 0.9 : 0.85, 0.2, 1),
+    feather: Math.round(num(input.feather, 24, 0, 256)), grow: Math.round(num(input.grow, 0, 0, 256)),
+    sampler: String(input.sampler || 'euler_ancestral'), scheduler: String(input.scheduler || 'normal') };
+  const context = ['auto', 'selection', 'entire', 'custom'].includes(input.context) ? input.context : extending ? 'entire' : 'auto';
+  let around = input.context_area;
+  if (typeof around === 'string') try { around = JSON.parse(around); } catch {}
+  if (context === 'custom' && !['x', 'y', 'width', 'height'].every(k => Number.isFinite(Number(around?.[k]))))
+    throw new Error('context "custom" needs context_area with x, y, width, height');
+  const fill = ['none', 'neutral', 'blur', 'border', 'inpaint'].includes(input.fill) ? input.fill : extending ? 'stretch' : 'none';
+  const seamless = yes(input.seamless), focus = yes(input.focus);
   const node = (class_type, inputs) => ({ class_type, inputs });
   const text = t => node('CLIPTextEncode', { text: t, clip: ['1', 1] });
   const workflow = {
@@ -519,23 +605,176 @@ async function edit(input, signal, show) {
     2: text('masterpiece, best quality, ' + String(prompt || '')),
     3: text(used.negative),
     8: node('SoulChatPrepareEdit', { data: fs.readFileSync(source.file).toString('base64'), ...sides,
-      areas: JSON.stringify(areas), percent, feather: used.feather }),
-    9: node('InpaintModelConditioning', { positive: ['2', 0], negative: ['3', 0], vae: ['1', 2], pixels: ['8', 0], mask: ['8', 1], noise_mask: true }),
+      areas: JSON.stringify(areas), percent, feather: used.feather, fill: fill === 'inpaint' ? 'none' : fill, grow: used.grow, context,
+      context_area: JSON.stringify(context === 'custom' ? Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, Number(around[k])])) : {}),
+      size: Math.round(num(input.base_size, 1024, 512, 1536)) }),
     10: node('DifferentialDiffusion', { model: ['1', 0] }),
     5: node('KSampler', { model: ['10', 0], positive: ['9', 0], negative: ['9', 1], latent_image: ['9', 2], seed: used.seed,
-      steps: used.steps, cfg: used.cfg, sampler_name: 'euler_ancestral', scheduler: 'normal', denoise: used.denoise }),
+      steps: used.steps, cfg: used.cfg, sampler_name: used.sampler, scheduler: used.scheduler, denoise: used.denoise }),
     14: node('VAEDecode', { samples: ['5', 0], vae: ['1', 2] }),
-    6: node('SoulChatFinishEdit', { original: ['8', 0], generated: ['14', 0], mask: ['8', 1], width: ['8', 2], height: ['8', 3] }),
+    6: node('SoulChatFinishEdit', { generated: ['14', 0], crop: ['8', 2] }),
     7: node(kind === 'png' ? 'SaveImage' : 'PreviewImage', { images: ['6', 0], ...(kind === 'png' && { filename_prefix: baseName(filename) }) })
   };
+  let pixels = ['8', 0], positive = ['2', 0];
+  if (fill === 'inpaint') {                                 // erase the area with LaMa / MAT first
+    workflow[15] = node('INPAINT_LoadInpaintModel', { model_name: await inpaintFiles(base, 'INPAINT_LoadInpaintModel', 'model_name', /lama|mat/i) });
+    workflow[16] = node('INPAINT_InpaintWithModel', { inpaint_model: ['15', 0], image: ['8', 0], mask: ['8', 1], seed: used.seed % 4294967296 });
+    pixels = ['16', 0];
+  }
+  if (focus) {                                              // the prompt for the area, another one for the rest
+    workflow[17] = node('ConditioningSetMask', { conditioning: ['2', 0], mask: ['8', 1], strength: 1, set_cond_area: 'default' });
+    workflow[18] = text('masterpiece, best quality, ' + String(input.context_prompt || ''));
+    workflow[19] = node('InvertMask', { mask: ['8', 1] });
+    workflow[30] = node('ConditioningSetMask', { conditioning: ['18', 0], mask: ['19', 0], strength: 1, set_cond_area: 'default' });
+    workflow[31] = node('ConditioningCombine', { conditioning_1: ['17', 0], conditioning_2: ['30', 0] });
+    positive = ['31', 0];
+  }
+  const conditioning = { positive, negative: ['3', 0], vae: ['1', 2], pixels, mask: ['8', 1] };
+  if (seamless) {
+    workflow[32] = node('INPAINT_LoadFooocusInpaint', {
+      head: await inpaintFiles(base, 'INPAINT_LoadFooocusInpaint', 'head', /fooocus_inpaint_head/i),
+      patch: await inpaintFiles(base, 'INPAINT_LoadFooocusInpaint', 'patch', /inpaint.*\.patch$/i) });
+    workflow[9] = node('INPAINT_VAEEncodeInpaintConditioning', conditioning);
+    workflow[33] = node('INPAINT_ApplyFooocusInpaint', { model: ['10', 0], patch: ['32', 0], latent: ['9', 2] });
+    Object.assign(workflow[5].inputs, { model: ['33', 0], latent_image: ['9', 3] });
+  } else workflow[9] = node('InpaintModelConditioning', { ...conditioning, noise_mask: true });
   const usedLoras = await addLoras(base, workflow, loras);
   const [result, saved = /\(file name: ([^\n]*)\) chat-image:/.exec(result)?.[1]] = await render(base, workflow, kind, signal, filename);
   show('settings', settings({ type: [extending && 'outpaint', areas.length && 'inpaint'].filter(Boolean).join(' + '), file: saved, source: source.name,
     ...(extending && sides), areas: areas.length ? JSON.stringify(areas) + (percent ? ' (percent)' : ' (px)') : undefined,
-    denoise: used.denoise, feather: used.feather, seed: used.seed, steps: used.steps, cfg: used.cfg, checkpoint: ckpt,
+    context, context_area: context === 'custom' ? JSON.stringify(around) : undefined, fill, seamless, focus,
+    context_prompt: focus ? input.context_prompt : undefined,
+    denoise: used.denoise, feather: used.feather, grow: used.grow, seed: used.seed, steps: used.steps, cfg: used.cfg,
+    sampler: `${used.sampler} / ${used.scheduler}`, checkpoint: ckpt,
     loras: usedLoras.map(l => `${l.name} (${l.strength})`).join(', ') }));
   show('prompt', String(prompt || ''));
   show('negative', used.negative);
+  return result;
+}
+
+// width and height as ComfyUI will see the picture (JPEG rotation of cameras included)
+function imageSize(b) {
+  if (b.toString('latin1', 1, 4) === 'PNG') return [b.readUInt32BE(16), b.readUInt32BE(20)];
+  if (b.toString('latin1', 0, 3) === 'GIF') return [b.readUInt16LE(6), b.readUInt16LE(8)];
+  if (b.toString('latin1', 0, 2) === 'BM') return [b.readInt32LE(18), Math.abs(b.readInt32LE(22))];
+  if (b.toString('latin1', 8, 12) === 'WEBP') {
+    const kind = b.toString('latin1', 12, 16);
+    if (kind === 'VP8X') return [1 + b.readUIntLE(24, 3), 1 + b.readUIntLE(27, 3)];
+    if (kind === 'VP8 ') return [b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff];
+    const v = b.readUInt32LE(21);
+    return [(v & 0x3fff) + 1, ((v >>> 14) & 0x3fff) + 1];
+  }
+  let turned = false;
+  for (let i = 2; i + 9 < b.length && b[i] === 0xff;) {
+    const mark = b[i + 1], len = b.readUInt16BE(i + 2);
+    if (mark === 0xe1 && b.toString('latin1', i + 4, i + 8) === 'Exif') {
+      const t = i + 10, le = b[t] === 0x49;
+      const u16 = o => le ? b.readUInt16LE(o) : b.readUInt16BE(o), u32 = o => le ? b.readUInt32LE(o) : b.readUInt32BE(o);
+      try {
+        const dir = t + u32(t + 4);
+        for (let n = 0; n < u16(dir); n++) if (u16(dir + 2 + n * 12) === 0x112) turned = u16(dir + 10 + n * 12) > 4;
+      } catch {}
+    }
+    if (mark >= 0xc0 && mark <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(mark)) {
+      const h = b.readUInt16BE(i + 5), w = b.readUInt16BE(i + 7);
+      return turned ? [h, w] : [w, h];
+    }
+    i += 2 + len;
+  }
+  throw new Error('the size of this picture cannot be read');
+}
+// left (or upper) edges of the tiles along one side
+function starts(total, tile, overlap) {
+  if (total <= tile) return [0];
+  const n = Math.ceil((total - overlap) / (tile - overlap));
+  return Array.from({ length: n }, (_, i) => Math.round(i * (total - tile) / (n - 1) / 8) * 8);
+}
+
+async function enlarge(tool, input, signal, show) {
+  const fs = require('fs');
+  const { prompt, negative, checkpoint, filename, loras, upscale_model } = input;
+  const source = findPicture(input.image), data = fs.readFileSync(source.file);
+  const [w, h] = imageSize(data);
+  const want = v => Number(v) > 0 ? Number(v) : 0;
+  let width = want(input.width), height = want(input.height);
+  const scale = num(input.scale, tool === 'upscale_image' && !width && !height ? 2 : 1, 0.25, 8);
+  if (width || height) [width, height] = [width || height * w / h, height || width * h / w];
+  else [width, height] = [w * scale, h * scale];
+  [width, height] = [width, height].map(v => Math.max(64, Math.round(v / 8) * 8));
+  if (Math.max(width, height) > 8192) throw new Error(`the result would be ${width}x${height}, at most 8192 pixels a side`);
+  const denoise = num(input.denoise, tool === 'refine_image' ? 0.35 : 0, 0, 1);
+  const method = ['lanczos', 'bicubic', 'bilinear', 'area', 'nearest-exact'].includes(input.method) ? input.method : 'lanczos';
+  const sharpen = num(input.sharpen, 0, 0, 2);
+  let kind = String(input.format || env.COMFY_FORMAT || 'jpg').toLowerCase().replace('jpeg', 'jpg');
+  if (kind !== 'png') kind = canJpg() ? 'jpg' : 'png';
+
+  let base, ckpt;
+  if (denoise > 0) ({ base, ckpt } = await findComfy(String(checkpoint || CKPT)));
+  else {
+    for (const url of URLS) {
+      try { if ((await fetch(url + '/system_stats', { signal: AbortSignal.timeout(3000) })).ok) { base = url; break; } } catch {}
+    }
+    if (!base) throw new Error('ComfyUI is not running at ' + URLS.join(' or '));
+  }
+  if (!(await (await fetch(base + '/object_info/SoulChatLoadImage')).json()).SoulChatLoadImage) throw new Error(NODES);
+
+  const node = (class_type, inputs) => ({ class_type, inputs });
+  const workflow = { 40: node('SoulChatLoadImage', { data: data.toString('base64') }) };
+  let last = ['40', 0], next = 100;
+  const add = (class_type, inputs) => { workflow[next] = node(class_type, inputs); return [String(next++), 0]; };
+  let model;
+  if (upscale_model) {
+    const names = await options(base, 'UpscaleModelLoader', 'model_name');
+    const short = n => String(n).split(/[\\/]/).pop().replace(/\.(pth|pt|safetensors)$/i, '').toLowerCase();
+    model = names.find(n => n === upscale_model) || names.find(n => short(n) === short(upscale_model));
+    if (!model) throw new Error(`no such upscaler: ${upscale_model}. ComfyUI has: ${names.join(', ') || 'none (put them into models/upscale_models)'}`);
+    last = add('ImageUpscaleWithModel', { upscale_model: add('UpscaleModelLoader', { model_name: model }), image: last });
+  }
+  last = add('ImageScale', { image: last, upscale_method: method, width, height, crop: 'disabled' });
+
+  const used = { negative: String(negative || 'worst quality, low quality, bad anatomy, watermark, text'),
+    seed: num(input.seed, Math.floor(Math.random() * 1e15), 0, Number.MAX_SAFE_INTEGER),
+    steps: Math.round(num(input.steps, Number(env.COMFY_STEPS) || 28, 1, 80)), cfg: num(input.cfg, Number(env.COMFY_CFG) || 5, 0, 30),
+    sampler: String(input.sampler || 'euler_ancestral'), scheduler: String(input.scheduler || 'normal') };
+  const tile = Math.round(num(input.tile_size, 1024, 512, 2048) / 8) * 8;
+  const overlap = Math.round(num(input.overlap, 128, 16, tile / 2) / 8) * 8;
+  let tiles = 0, usedLoras = [];
+  if (denoise > 0) {
+    workflow[1] = node('CheckpointLoaderSimple', { ckpt_name: ckpt });
+    workflow[2] = node('CLIPTextEncode', { text: 'masterpiece, best quality, ' + String(prompt || ''), clip: ['1', 1] });
+    workflow[3] = node('CLIPTextEncode', { text: used.negative, clip: ['1', 1] });
+    // a picture not much larger than the model's size is redrawn in one piece
+    const whole = width * height <= tile * tile * 1.6 && Math.max(width, height) <= 2048;
+    const xs = whole ? [0] : starts(width, tile, overlap), ys = whole ? [0] : starts(height, tile, overlap);
+    const tw = whole ? width : Math.min(tile, width), th = whole ? height : Math.min(tile, height);
+    tiles = xs.length * ys.length;
+    if (tiles > 80) throw new Error(`${tiles} tiles are too many: take a smaller scale or a larger tile_size`);
+    for (const y of ys) for (const x of xs) {
+      const part = whole ? last : add('ImageCrop', { image: last, width: tw, height: th, x, y });
+      const latent = add('VAEEncode', { pixels: part, vae: ['1', 2] });
+      const sampled = add('KSampler', { model: ['1', 0], positive: ['2', 0], negative: ['3', 0], latent_image: latent,
+        seed: used.seed, steps: used.steps, cfg: used.cfg, sampler_name: used.sampler, scheduler: used.scheduler, denoise });
+      const drawn = add('VAEDecode', { samples: sampled, vae: ['1', 2] });
+      if (whole) { last = drawn; continue; }
+      // blended over the tiles drawn before, soft on the sides that touch them
+      const mask = add('FeatherMask', { mask: add('SolidMask', { value: 1, width: tw, height: th }),
+        left: x ? overlap : 0, top: y ? overlap : 0, right: 0, bottom: 0 });
+      last = add('ImageCompositeMasked', { destination: last, source: drawn, x, y, resize_source: false, mask });
+    }
+    usedLoras = await addLoras(base, workflow, loras);
+  }
+  if (sharpen) last = add('ImageSharpen', { image: last, sharpen_radius: 1, sigma: 0.6, alpha: sharpen });
+  workflow[6] = node('ImageCrop', { image: last, width, height, x: 0, y: 0 });
+  workflow[7] = node(kind === 'png' ? 'SaveImage' : 'PreviewImage', { images: ['6', 0], ...(kind === 'png' && { filename_prefix: baseName(filename) }) });
+
+  const [result, saved = /\(file name: ([^\n]*)\) chat-image:/.exec(result)?.[1]] =
+    await render(base, workflow, kind, signal, filename, '', 3600);
+  show('settings', settings({ type: tool === 'refine_image' ? 'refine' : 'upscale', file: saved, source: source.name,
+    size: `${w}x${h} -> ${width}x${height}`, method, upscale_model: model, sharpen: sharpen || undefined, denoise,
+    ...(denoise > 0 && { tiles: tiles > 1 ? `${tiles} of ${tile}, overlap ${overlap}` : 'one piece', seed: used.seed, steps: used.steps,
+      cfg: used.cfg, sampler: `${used.sampler} / ${used.scheduler}`, checkpoint: ckpt,
+      loras: usedLoras.map(l => `${l.name} (${l.strength})`).join(', ') }) }));
+  if (denoise > 0) { show('prompt', String(prompt || '')); show('negative', used.negative); }
   return result;
 }
 
@@ -557,9 +796,10 @@ input.on('line', async line => {
   if (m.method === 'initialize') return reply(m.id, { result: { protocolVersion: m.params.protocolVersion,
     capabilities: { tools: {} }, serverInfo: { name: 'comfy-image', version: '1.0' } } });
   if (m.method === 'ping') return reply(m.id, { result: {} });
-  if (m.method === 'tools/list') return reply(m.id, { result: { tools: [TOOL, LIST, AUDIO_TOOL, EDIT_TOOL] } });
+  if (m.method === 'tools/list') return reply(m.id, { result: { tools: [TOOL, LIST, AUDIO_TOOL, EDIT_TOOL, UPSCALE_TOOL, REFINE_TOOL] } });
   if (m.method !== 'tools/call') return reply(m.id, { error: { code: -32601, message: 'not supported' } });
   const control = new AbortController();
+  control.signal.dry = m.params._meta?.['soulchat/dry'] === true;
   running.set(m.id, control);
   try {
     const input = m.params.arguments || {};
@@ -567,7 +807,8 @@ input.on('line', async line => {
     const seen = [];
     const show = (label, text) => seen.push({ type: 'text', text, annotations: { audience: ['user'] }, _meta: { 'soulchat/label': label } });
     const text = m.params.name === 'list_models' ? await listModels()
-      : await batch({ generate_audio: audio, edit_image: edit }[m.params.name] || draw, input, control.signal, show);
+      : await batch({ generate_audio: audio, edit_image: edit, upscale_image: (...a) => enlarge('upscale_image', ...a),
+        refine_image: (...a) => enlarge('refine_image', ...a) }[m.params.name] || draw, input, control.signal, show);
     if (!control.signal.aborted) reply(m.id, { result: { content: [{ type: 'text', text }, ...seen] } });
   } catch (e) {
     if (!control.signal.aborted) reply(m.id, { result: { isError: true, content: [{ type: 'text', text: e.message }] } });

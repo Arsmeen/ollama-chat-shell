@@ -1,7 +1,7 @@
 {
   "name": "ollama-electron-chat",
   "productName": "SoulChat",
-  "version": "0.4.30",
+  "version": "0.4.31",
   "description": "Tiny Electron chat that talks to Ollama",
   "author": "ArsMar <master@77.md>",
   "main": "main.js",
@@ -16,6 +16,9 @@
     "iconv-lite": "^0.6.3",
     "jpeg-js": "^0.4.4",
     "pngjs": "^7.0.0",
+    "puppeteer-core": "^24.43.1",
+    "puppeteer-extra": "^3.3.6",
+    "puppeteer-extra-plugin-stealth": "^2.11.2",
     "undici": "^6.21.0"
   },
   "devDependencies": {

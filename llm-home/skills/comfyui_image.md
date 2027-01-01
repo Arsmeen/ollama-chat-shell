@@ -9,6 +9,17 @@ Changing an existing picture: comfy__edit_image (the picture is named "[image fi
 - Redrawing or adding something (inpaint): areas = rectangles. Get the picture size with file_info before giving pixels, or use units "percent". Make the area somewhat larger than the object. The prompt says what is in the area.
 - Too little change: raise denoise; it does not fit the surroundings: lower it. Use a checkpoint of the same style as the picture.
 
+Inpaint options of comfy__edit_image (leave them out unless there is a reason):
+- context: "auto" (default) draws the area with some surroundings at full model size, best for faces and small details; "selection" only the areas (texture); "entire" whole picture (the new object must match the composition); "custom" + context_area (e.g. the whole person when redrawing a hand).
+- fill (what is in the area before drawing): "none" to change what is there; "blur" to change it freely but keep colours; "neutral" to add a new object; "border" to remove something or to extend; "inpaint" to erase an object first (needs extra custom nodes). "neutral" and "inpaint" need denoise 1.
+- focus: true when the prompt names only the thing in the area; context_prompt may describe the rest.
+- seamless: true when edges stay visible (SDXL only, needs extra custom nodes).
+- grow: enlarges the areas; feather: softness of the edge.
+
+Larger or more detailed pictures:
+- comfy__upscale_image: default 2x. Plain: nothing else. Sharper: upscale_model (see list_models). More detail: denoise 0.2-0.35 with a prompt of what is on the picture. Above 0.4 tiles may repeat objects.
+- comfy__refine_image: same composition redrawn: denoise 0.3 (details) to 0.6 (restyle).
+
 LoRA (an add-on for a character, style or clothes): before using one read the skill loras.md, then pass "loras": [{"name": "...", "strength": 0.8}].
 Pass the model to comfy__generate_image as the checkpoint parameter. Unless the user asks for another one, leave it out (novaAnimeXL_ilV190 is used).
 
