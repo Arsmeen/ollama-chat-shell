@@ -379,7 +379,10 @@ async function batch(make, input, signal, show) {
   try {
     for (const [i, item] of items.entries()) {
       if (signal.aborted) break;
-      try { done.push(`${i + 1}. ${await make({ ...common, ...item }, signal, show)}`); }
+      try {
+        done.push(`${i + 1}. ${await make({ ...common, ...item }, signal, show)}`);
+        signal.progress?.(i + 1, items.length, done.at(-1));     // the chat shows the file at once
+      }
       catch (e) { done.push(`${i + 1}. FAILED: ${e.message}`); }
     }
   } finally {
@@ -840,6 +843,9 @@ input.on('line', async line => {
   if (m.method !== 'tools/call') return reply(m.id, { error: { code: -32601, message: 'not supported' } });
   const control = new AbortController();
   control.signal.dry = m.params._meta?.['soulchat/dry'] === true;
+  const progressToken = m.params._meta?.progressToken;
+  if (progressToken !== undefined) control.signal.progress = (progress, total, message) => process.stdout.write(
+    JSON.stringify({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken, progress, total, message } }) + '\n');
   running.set(m.id, control);
   try {
     const input = m.params.arguments || {};

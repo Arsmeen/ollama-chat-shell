@@ -316,7 +316,7 @@ The model may set `filename`, `max_duration` (10-900, default 120), `seed`, `ste
 
 ## Tool frames, players and sound
 
-Pictures and tracks made by tools appear in the reply as soon as the tool has answered, while the model is still thinking or writing.
+Pictures and tracks made by tools appear in the reply as soon as the tool has answered, while the model is still thinking or writing. In a series (`items`) each one appears as soon as it is ready (MCP `notifications/progress`, stdio servers).
 
 The save button of a picture or a track opens the folder used last time (pictures and music are remembered apart, in `chat_history/save-dirs.json`).
 
