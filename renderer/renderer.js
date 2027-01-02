@@ -1697,8 +1697,12 @@ document.addEventListener('click', e => {
   });
 }, true);
 
+const pictures = new Map();                // address -> element, reused so that a redraw keeps it
 function picture(url){
+  const old = pictures.get(url);             // a reply being written is redrawn with every chunk
+  if(old && !old.isConnected && !cleared.contains(old)) return old;
   const box = document.createElement('span'), img = document.createElement('img');
+  pictures.set(url, box);
   box.className = 'gen-box';
   img.className = 'gen-img' + (shownPictures.has(url) ? ' shown' : '') + (bigPictures.has(url) ? ' big' : '');
   loadPicture(url).then(d => { img.src = d; }, () => img.onerror());
@@ -1711,7 +1715,9 @@ function picture(url){
     if(img.classList.toggle('big')) bigPictures.add(url);
     else { bigPictures.delete(url); img.classList.remove('shown'); shownPictures.delete(url); }
   };
+  img.onload = () => { if(generating) follow(); };   // the height changes while a reply is written
   img.onerror = () => {
+    pictures.delete(url);                    // try again on the next redraw
     box.replaceChildren('🖼 picture is not available (is ComfyUI running?)', ...box.querySelectorAll('.gen-info'));
   };
   box.append(img,
@@ -1855,11 +1861,20 @@ function showPictures(){
   const walker = document.createTreeWalker(chat, NodeFilter.SHOW_TEXT);
   const found = [];
   while(walker.nextNode()){
-    // only pictures of a ComfyUI on this computer: any other address could leak data
-    const m = /^`?🖼 (http:\/\/(?:127\.0\.0\.1|localhost):\d+\/view\?[^\s`]+|chat-image:[\w.%-]+)`?$/.exec(walker.currentNode.nodeValue.trim());
-    if(m && !walker.currentNode.parentElement.closest('.user, .code-box')) found.push([walker.currentNode, m[1]]);
+    const node = walker.currentNode;
+    if(node.nodeValue.includes('🖼 ') && !node.parentElement.closest('.user, .code-box, .thought-box, .gen-box')) found.push(node);
   }
-  for(const [node, url] of found) node.replaceWith(picture(url));
+  // the app's own "🖼 address" lines: a node of their own in a finished message, a line of the raw
+  // text while the reply is written. Only pictures of a ComfyUI on this computer: any other
+  // address could leak data
+  const mark = /(^|\n)[ \t]*`?🖼 (http:\/\/(?:127\.0\.0\.1|localhost):\d+\/view\?[^\s`]+|chat-image:[\w.%-]+)`?[ \t]*(?=\n|$)/;
+  for(let node of found){
+    for(let m; (m = mark.exec(node.nodeValue));){
+      const line = node.splitText(m.index + m[1].length);
+      node = line.splitText(m[0].length - m[1].length);     // what follows the line
+      line.replaceWith(picture(m[2]));
+    }
+  }
   linkToolInfo();
 }
 

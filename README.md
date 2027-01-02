@@ -130,6 +130,18 @@ Only when asked, the model shows the browser (`browser_open` `visible`, or `brow
 
 `vram_delay_ms` (config.json, default 1000): a tool that ends or fails sooner does not cost an unload. `vram_probe` (default true): first a trial run, then the unload, then the real run; the ComfyUI tools check everything in the trial without starting a task, other tools are run for the delay and cancelled. With `false` the model is unloaded while the tool is already running.
 
+## Control pictures (Krita AI Diffusion modes)
+
+`generate_image` and `edit_image` take `controls`: `reference`, `style`, `composition`, `face` (IP-Adapter) and `scribble`, `line_art`, `soft_edge`, `canny`, `depth`, `normal`, `pose`, `segment`, `unblur`, `stencil`, `hands` (ControlNet). Maps are made from the attached picture automatically; `control_map` only shows one. `list_models` tells what is ready. SDXL / Illustrious checkpoints only.
+
+Needed in ComfyUI: `comfy_nodes/soulchat_image.py` (as for editing); custom nodes [comfyui_controlnet_aux](https://github.com/Fannovel16/comfyui_controlnet_aux) (preprocessors) and [ComfyUI_IPAdapter_plus](https://github.com/cubiq/ComfyUI_IPAdapter_plus); model files, found by name:
+
+- `models/controlnet`: xinsir `controlnet-union-sdxl` promax covers most modes; NoobAI ControlNets are preferred for their mode if present; `stencil` needs a QR code ControlNet.
+- `models/ipadapter`: NOOB-IPA or `ip-adapter-plus_sdxl_vit-h`; for `face` `ip-adapter-plus-face_sdxl_vit-h`.
+- `models/clip_vision`: CLIP ViT-H, or ViT-bigG for NOOB-IPA.
+
+The preprocessors download their own detection models from Hugging Face on first use, directly and not through `proxy`. Models already downloaded by Krita can be shared with ComfyUI through `extra_model_paths.yaml`.
+
 ## Programs: status and restart
 
 `start_app` also takes `action`: `status` (with the answer of the app's `url`) and `restart` (only a program the chat has started).
@@ -230,7 +242,7 @@ The panel is hidden: a short click on the small arrow scrolls to the start of th
 
 ## Files and skills
 
-`list_dir`, `read_file` and `write_file` work only inside `home_dir` (relative to tools.json). Writing needs `allow_write` and your confirmation every time; the previous version is kept as `.bak`. With file access on, web requests are confirmed too (`confirm_web`). Skills are `.md` files in `home_dir/skills`; the model gets their names and first lines. Do not point `home_dir` at the folder with the app's own settings.
+`list_dir`, `read_file` and `write_file` work only inside `home_dir` (relative to tools.json). Writing needs `allow_write` and your confirmation every time; every previous version is kept as `.bak1`, `.bak2`, … (the highest number is the newest). With file access on, web requests are confirmed too (`confirm_web`). Skills are `.md` files in `home_dir/skills`; the model gets their names and first lines. Do not point `home_dir` at the folder with the app's own settings.
 
 ## MCP servers and auto approval
 
@@ -303,6 +315,8 @@ Workflows for ComfyUI itself (the chat does not need them): [text to music](http
 The model may set `filename`, `max_duration` (10-900, default 120), `seed`, `steps`, `cfg`, sampling values and more; `generate_image` takes `filename` and `seed` too. A taken name gets a number: `name (2).mp3`.
 
 ## Tool frames, players and sound
+
+Pictures and tracks made by tools appear in the reply as soon as the tool has answered, while the model is still thinking or writing.
 
 The save button of a picture or a track opens the folder used last time (pictures and music are remembered apart, in `chat_history/save-dirs.json`).
 

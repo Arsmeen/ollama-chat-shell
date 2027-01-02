@@ -40,3 +40,12 @@ Privacy: pictures are saved only to chat_history/images, nothing is left in the 
 
 ## Not usable with this tool
 yue2_* (music), kl-f8-anime2 (a VAE), Anime_v2-inpainting (inpainting only).
+
+
+Control pictures ("controls" of comfy__generate_image and comfy__edit_image), each { mode, image, strength, start, end }:
+- The user attaches a picture and says what to take from it: pose -> "pose", layout in space -> "depth", drawing outlines -> "line_art" / "canny" / "soft_edge", a rough sketch -> "scribble", art style -> "style", look of the subject -> "reference", arrangement -> "composition", a face -> "face".
+- The map is made automatically. Do not call comfy__control_map first; use it only when the user wants to see the map. A picture that already is a map: preprocess false (black lines on white: invert true).
+- Without width and height the size follows the proportions of a structure picture.
+- Still describe the subject in the prompt. Result too stiff: lower strength or end (e.g. end 0.6). Ignored: raise strength.
+- Pose detection is trained on people: on furry or unusual characters it may find nothing; then use depth or line_art.
+- comfy__list_models shows which modes are ready and what is missing for the others.

@@ -98,6 +98,41 @@ const REFINE_TOOL = { _meta: VRAM, name: 'refine_image',
   description: 'Redraw an existing picture as a whole (img2img): add detail or change the style, keeping the composition. Same size unless scale is given.',
   inputSchema: { type: 'object', properties: PICTURE, required: ['image', 'prompt'] } };
 
+/* ---------- control pictures (comfy-control.js) ---------- */
+const control = require('./comfy-control.js');
+TOOL.inputSchema.properties.controls = control.SCHEMA;
+EDIT_TOOL.inputSchema.properties.controls = { ...control.SCHEMA, description: control.SCHEMA.description + '; in edit_image a map is fitted to the part being drawn' };
+const MAP_TOOL = { _meta: VRAM, name: 'control_map',
+  description: 'Make and show the pose / depth / line / ... map of a picture (the controls of generate_image do this by themselves).',
+  inputSchema: { type: 'object', properties: { mode: { type: 'string', enum: control.PREPARED }, image: { type: 'string' },
+    filename: { type: 'string' } }, required: ['mode', 'image'] } };
+const objectInfo = async base => (await fetch(base + '/object_info', { signal: AbortSignal.timeout(30000) })).json();
+const pictureData = name => {
+  const source = findPicture(name);
+  return { name: source.name, data: require('fs').readFileSync(source.file).toString('base64') };
+};
+async function addControls(base, workflow, controls, side) {
+  return controls?.length ? control.apply(await objectInfo(base), workflow, controls, pictureData, side) : [];
+}
+// with a control picture that fixes the layout and no size asked for: its proportions, about one megapixel
+function sizeFrom(controls, width, height) {
+  let list = controls;
+  if (typeof list === 'string') try { list = JSON.parse(list); } catch { return [width, height]; }
+  const first = [].concat(list || []).find(control.structural);
+  if (width || height || !first) return [width, height];
+  const [w, h] = imageSize(require('fs').readFileSync(findPicture(first.image).file));
+  return [Math.sqrt(w / h), Math.sqrt(h / w)].map(k => Math.round(1024 * k / 64) * 64);
+}
+async function controlMap({ mode, image, filename }, signal, show) {
+  const { base } = await findComfy(CKPT);
+  const source = findPicture(image), data = require('fs').readFileSync(source.file);
+  const workflow = control.mapWorkflow(await objectInfo(base), String(mode), data.toString('base64'), Math.min(...imageSize(data)));
+  workflow[7] = { class_type: 'SaveImage', inputs: { images: ['6', 0], filename_prefix: baseName(filename) } };
+  const [result] = await render(base, workflow, 'png', signal, filename);
+  show('settings', settings({ type: 'control map', mode, source: source.name }));
+  return result;
+}
+
 const AUDIO = env.SOULCHAT_AUDIO || require('path').resolve('chat_history', 'audio');
 const AUDIO_TOOL = {
   _meta: VRAM,
@@ -278,7 +313,7 @@ async function listModels() {
       const models = (await checkpoints(url)).join('\n') || 'no checkpoints';
       const loras = await loraNames(url).catch(() => []);
       const upscalers = await options(url, 'UpscaleModelLoader', 'model_name').catch(() => []);
-      return `Checkpoints:\n${models}\n\nLoRAs:\n${loras.join('\n') || 'none'}\n\nUpscalers:\n${upscalers.join('\n') || 'none'}`;
+      return `Checkpoints:\n${models}\n\nLoRAs:\n${loras.join('\n') || 'none'}\n\nUpscalers:\n${upscalers.join('\n') || 'none'}\n\nControl modes:\n${control.status(await objectInfo(url))}`;
     } catch {}
   }
   throw new Error('ComfyUI is not running at ' + URLS.join(' or '));
@@ -460,7 +495,8 @@ function addSecondPass(workflow, width, height, baseSize) {
   workflow[6].inputs.samples = ['11', 0];
 }
 
-async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, format, base_size, seed, filename, loras }, signal, show) {
+async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, format, base_size, seed, filename, loras, controls }, signal, show) {
+  [width, height] = sizeFrom(controls, width, height);
   let kind = String(format || env.COMFY_FORMAT || 'jpg').toLowerCase().replace('jpeg', 'jpg');
   if (!['jpg', 'png', 'webp'].includes(kind)) kind = 'jpg';
   let note = '';
@@ -487,12 +523,14 @@ async function draw({ prompt, negative, width, height, checkpoint, steps, cfg, f
   };
   addSecondPass(workflow, size(width), size(height), base_size);
   const usedLoras = await addLoras(base, workflow, loras);
+  const usedControls = await addControls(base, workflow, controls, Math.min(size(width), size(height)));
   const report = (result, saved = /\(file name: ([^\n]*)\) chat-image:/.exec(result)?.[1]) => {
     show('settings', settings({ type: 'text2image', file: saved,
       size: `${size(width)}x${size(height)}`,
       second_pass: workflow[11] ? `composed at ${workflow[4].inputs.width}x${workflow[4].inputs.height}, denoise ${workflow[11].inputs.denoise}` : undefined,
       seed: used.seed, steps: used.steps, cfg: used.cfg, sampler: 'euler_ancestral / normal', checkpoint: ckpt,
       loras: usedLoras.map(l => `${l.name} (${l.strength})`).join(', '),
+      controls: usedControls.join('; '),
       added_to_prompt: 'masterpiece, best quality' }));
     show('prompt', String(prompt || ''));
     show('negative', used.negative);
@@ -639,9 +677,11 @@ async function edit(input, signal, show) {
     Object.assign(workflow[5].inputs, { model: ['33', 0], latent_image: ['9', 3] });
   } else workflow[9] = node('InpaintModelConditioning', { ...conditioning, noise_mask: true });
   const usedLoras = await addLoras(base, workflow, loras);
+  const usedControls = await addControls(base, workflow, input.controls, Math.round(num(input.base_size, 1024, 512, 1536)));
   const [result, saved = /\(file name: ([^\n]*)\) chat-image:/.exec(result)?.[1]] = await render(base, workflow, kind, signal, filename);
   show('settings', settings({ type: [extending && 'outpaint', areas.length && 'inpaint'].filter(Boolean).join(' + '), file: saved, source: source.name,
     ...(extending && sides), areas: areas.length ? JSON.stringify(areas) + (percent ? ' (percent)' : ' (px)') : undefined,
+    controls: usedControls.join('; '),
     context, context_area: context === 'custom' ? JSON.stringify(around) : undefined, fill, seamless, focus,
     context_prompt: focus ? input.context_prompt : undefined,
     denoise: used.denoise, feather: used.feather, grow: used.grow, seed: used.seed, steps: used.steps, cfg: used.cfg,
@@ -796,7 +836,7 @@ input.on('line', async line => {
   if (m.method === 'initialize') return reply(m.id, { result: { protocolVersion: m.params.protocolVersion,
     capabilities: { tools: {} }, serverInfo: { name: 'comfy-image', version: '1.0' } } });
   if (m.method === 'ping') return reply(m.id, { result: {} });
-  if (m.method === 'tools/list') return reply(m.id, { result: { tools: [TOOL, LIST, AUDIO_TOOL, EDIT_TOOL, UPSCALE_TOOL, REFINE_TOOL] } });
+  if (m.method === 'tools/list') return reply(m.id, { result: { tools: [TOOL, LIST, AUDIO_TOOL, EDIT_TOOL, UPSCALE_TOOL, REFINE_TOOL, MAP_TOOL] } });
   if (m.method !== 'tools/call') return reply(m.id, { error: { code: -32601, message: 'not supported' } });
   const control = new AbortController();
   control.signal.dry = m.params._meta?.['soulchat/dry'] === true;
@@ -807,7 +847,7 @@ input.on('line', async line => {
     const seen = [];
     const show = (label, text) => seen.push({ type: 'text', text, annotations: { audience: ['user'] }, _meta: { 'soulchat/label': label } });
     const text = m.params.name === 'list_models' ? await listModels()
-      : await batch({ generate_audio: audio, edit_image: edit, upscale_image: (...a) => enlarge('upscale_image', ...a),
+      : await batch({ generate_audio: audio, edit_image: edit, upscale_image: (...a) => enlarge('upscale_image', ...a), control_map: controlMap,
         refine_image: (...a) => enlarge('refine_image', ...a) }[m.params.name] || draw, input, control.signal, show);
     if (!control.signal.aborted) reply(m.id, { result: { content: [{ type: 'text', text }, ...seen] } });
   } catch (e) {
